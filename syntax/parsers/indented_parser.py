@@ -1,4 +1,4 @@
-from typing import Any, Protocol
+from typing import Any, Protocol, Union
 from ..ast.value_section_nodes import SectionDict
 from .value_parser import ValueParser
 
@@ -8,9 +8,11 @@ class ValueParserProtocol(Protocol):
     def parse(cls, val_str: str, strip_quotes: bool = True) -> Any: ...
 
 
-class IndentedParser:
-    """Stateless parser for indentation-based text structures."""
+ContainerType = Union[dict[str, Any], list[Any]]
 
+
+class IndentedParser:
+    """Stateless parser for indentation-based YAML-like text structures."""
 
     @classmethod
     def parse(
@@ -24,7 +26,9 @@ class IndentedParser:
         if not text_content or not text_content.strip():
             return root
 
-        stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
+        stack: list[tuple[int, ContainerType]] = [(-1, root)]
+        pending_section: tuple[int, dict[str, Any], str] | None = None
+
         lines_list = text_content.splitlines()
         current_idx = 0
 
@@ -38,43 +42,173 @@ class IndentedParser:
                 continue
 
             indent = len(line) - len(line.lstrip(' '))
+            is_list_item = stripped_line == '-' or stripped_line.startswith('- ')
 
-            if ':' not in stripped_line:
-                raise SyntaxError(f"Missing ':' separator on line {line_num} in {file_label}")
+            # Resolve pending empty section (`key:`) once we see the next non-empty line
+            if pending_section is not None:
+                p_indent, p_parent, p_key = pending_section
+                pending_section = None
+                if is_list_item and indent >= p_indent:
+                    new_list: list[Any] = []
+                    if isinstance(p_parent[p_key], list):
+                        if (
+                            p_parent[p_key]
+                            and isinstance(p_parent[p_key][-1], SectionDict)
+                            and not p_parent[p_key][-1]
+                        ):
+                            p_parent[p_key][-1] = new_list
+                        else:
+                            new_list = p_parent[p_key]
+                    else:
+                        p_parent[p_key] = new_list
 
-            key, raw_val = [x.strip() for x in stripped_line.split(':', 1)]
-            is_section = (not raw_val) or raw_val.startswith('#')
-
-            val = None
-            if not is_section:
-                raw_multiline, current_idx = cls._collect_multiline(
-                    raw_val, lines_list, current_idx, file_label, line_num
-                )
-                val = value_parser.parse(raw_multiline, strip_quotes=strip_quotes)
+                    if stack and stack[-1][0] == p_indent and isinstance(stack[-1][1], SectionDict):
+                        stack.pop()
+                    stack.append((indent - 1, new_list))
 
             while stack and stack[-1][0] >= indent:
+                stack.pop()
+
+            # If the next line is NOT a list item (`-`) and sits at the same indent as the list items,
+            # pop the sequence container so we return to the enclosing dict!
+            if not is_list_item and stack and isinstance(stack[-1][1], list) and stack[-1][0] == indent - 1:
                 stack.pop()
 
             if not stack:
                 raise SyntaxError(f"Indentation error on line {line_num} in {file_label}")
 
-            parent_dict = stack[-1][1]
+            parent = stack[-1][1]
+
+            if is_list_item:
+                if not isinstance(parent, list):
+                    raise SyntaxError(
+                        f"Unexpected list item '-' without parent sequence on line {line_num} in {file_label}"
+                    )
+
+                item_rest = stripped_line[1:].strip()
+                if cls._is_empty_or_comment(item_rest):
+                    item_dict = SectionDict()
+                    parent.append(item_dict)
+                    stack.append((indent, item_dict))
+                
+                elif cls._has_top_level_colon(item_rest):
+                    k, raw_v = cls._split_key_val(item_rest)
+                    item_dict = SectionDict()
+                    parent.append(item_dict)
+                    # Кладем с отступом indent + 1, чтобы соседние ключи (на отступе indent + 2) попали внутрь item_dict
+                    item_content_indent = indent + 1
+                    stack.append((item_content_indent, item_dict))
+                    res = cls._assign_key_val(
+                        item_dict, k, raw_v, item_content_indent,
+                        lines_list, current_idx, file_label, line_num,
+                        strip_quotes, value_parser, stack
+                    )
+                    if res is not None:
+                        if len(res) == 4:
+                            current_idx = res[0]
+                        else:
+                            pending_section = res
+                else:
+                    raw_multiline, current_idx = cls._collect_multiline(
+                        item_rest, lines_list, current_idx, file_label, line_num
+                    )
+                    val = value_parser.parse(raw_multiline, strip_quotes=strip_quotes)
+                    parent.append(val)
+
+                current_idx += 1
+                continue
+
+            # Standard `key: value` mapping entry
+            if not cls._has_top_level_colon(stripped_line):
+                raise SyntaxError(f"Missing ':' separator on line {line_num} in {file_label}")
+
+            if not isinstance(parent, dict):
+                raise SyntaxError(f"Expected list item '-' on line {line_num} in {file_label}")
+
+            key, raw_val = cls._split_key_val(stripped_line)
+            is_section = cls._is_empty_or_comment(raw_val)
 
             if is_section:
                 new_node = SectionDict()
-                if key in parent_dict:
-                    if not isinstance(parent_dict[key], list):
-                        parent_dict[key] = [parent_dict[key]]
-                    parent_dict[key].append(new_node)
+                if key in parent:
+                    if not isinstance(parent[key], list):
+                        parent[key] = [parent[key]]
+                    parent[key].append(new_node)
                 else:
-                    parent_dict[key] = new_node
+                    parent[key] = new_node
                 stack.append((indent, new_node))
+                pending_section = (indent, parent, key)
             else:
-                parent_dict[key] = val
+                raw_multiline, current_idx = cls._collect_multiline(
+                    raw_val, lines_list, current_idx, file_label, line_num
+                )
+                val = value_parser.parse(raw_multiline, strip_quotes=strip_quotes)
+                parent[key] = val
 
             current_idx += 1
 
         return root
+
+
+    @classmethod
+    def _assign_key_val(
+        cls,
+        target_dict: dict[str, Any],
+        key: str,
+        raw_val: str,
+        indent: int,
+        lines_list: list[str],
+        current_idx: int,
+        file_label: str,
+        line_num: int,
+        strip_quotes: bool,
+        value_parser: ValueParserProtocol,
+        stack: list[tuple[int, ContainerType]],
+    ):
+        is_section = cls._is_empty_or_comment(raw_val)
+        if is_section:
+            new_node = SectionDict()
+            target_dict[key] = new_node
+            stack.append((indent, new_node))
+            return (indent, target_dict, key)
+        raw_multiline, new_idx = cls._collect_multiline(
+            raw_val, lines_list, current_idx, file_label, line_num
+        )
+        target_dict[key] = value_parser.parse(raw_multiline, strip_quotes=strip_quotes)
+        return (new_idx, None, None, None) if new_idx != current_idx else None
+
+    @staticmethod
+    def _is_empty_or_comment(raw_val: str) -> bool:
+        """Returns True if `raw_val` is empty or starts with a `#` comment (NOT a #HEX color!)."""
+        if not raw_val:
+            return True
+        if not raw_val.startswith('#'):
+            return False
+        return not ValueParser.is_hex_color_literal(raw_val)
+
+    @staticmethod
+    def _has_top_level_colon(s: str) -> bool:
+        in_s = in_d = False
+        for ch in s:
+            if ch == "'" and not in_d:
+                in_s = not in_s
+            elif ch == '"' and not in_s:
+                in_d = not in_d
+            elif ch == ':' and not in_s and not in_d:
+                return True
+        return False
+
+    @staticmethod
+    def _split_key_val(s: str) -> tuple[str, str]:
+        in_s = in_d = False
+        for i, ch in enumerate(s):
+            if ch == "'" and not in_d:
+                in_s = not in_s
+            elif ch == '"' and not in_s:
+                in_d = not in_d
+            elif ch == ':' and not in_s and not in_d:
+                return s[:i].strip(), s[i + 1:].strip()
+        raise SyntaxError(f"Missing ':' in {s!r}")
 
     @classmethod
     def _collect_multiline(
@@ -155,3 +289,4 @@ class IndentedParser:
                 elif ch == close_ch:
                     depth -= 1
         return depth
+

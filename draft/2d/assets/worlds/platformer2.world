@@ -1,0 +1,189 @@
+world:
+  type: 2d
+  mode: platformer
+  gravity: [0.0, -1150.0]
+  ground_y: 0.0
+
+  camera:
+    mode: follow
+    target: player
+    follow_offset: [90.0, 110.0]
+    deadzone: [50.0, 40.0]
+    smooth_speed: 8.5
+    world_bounds: [-450.0, -120.0, 2650.0, 900.0]
+
+  parallax: [
+    { id: cave_bg, color: [0.08, 0.09, 0.14, 1.0], z_layer: -40, parallax: 0.0, repeat_x: true, repeat_y: true },
+    { id: arches, visual: mdi:castle, tint: [0.16, 0.18, 0.28, 0.65], z_layer: -20, parallax_x: 0.30, parallax_y: 0.25, width: 380, height: 320, y: 0.0, repeat_x: true, repeat_y: false }
+  ]
+
+  # Статические стены, пол и потолки [x0, y0, x1, y1]
+  colliders: [
+    # Пол
+    [-450.0, -60.0, 2650.0, 0.0],
+    # Потолок для прессов и пауков-барнаклов
+    [-450.0, 360.0, 2650.0, 410.0],
+    # Платформы по ходу уровня
+    [520.0, 110.0, 820.0, 140.0],
+    [1380.0, 120.0, 1680.0, 150.0],
+    [2250.0, 140.0, 2550.0, 170.0]
+  ]
+
+  object_types:
+    hero:
+      entity_type: unit
+      team: player
+      team_id: 0
+      width: 42
+      height: 54
+      anchor: bottom_center
+      z_layer: 12
+      collider: { shape: rect, size: [28.0, 50.0], offset: [0.0, 25.0] }
+      rigid_body: { mass: 1.0, drag: 0.0, restitution: 0.0 }
+      visuals:
+        idle: mdi:run-fast
+        # Заглушка анимации смерти как в Dangerous Dave (белый квадрат 0.75 сек) — подставь свой спрайт/анимацию
+        death: [1.0, 1.0, 1.0, 1.0]
+      tint_color: '#FFE047'
+      props: { death_duration: 0.75 }
+
+    block_solid:
+      entity_type: decoration
+      anchor: bottom_left
+      z_layer: 2
+      auto_collider: false
+      visuals:
+        default: [0.24, 0.28, 0.36, 1.0]
+
+    # 1. ПРЕСС (Crusher)
+    crusher:
+      entity_type: hazard
+      team: enemy
+      team_id: 1
+      width: 76
+      height: 90
+      anchor: bottom_center
+      z_layer: 9
+      collider: { shape: rect, size: [70.0, 84.0], offset: [0.0, 42.0], is_trigger: true }
+      visuals:
+        idle: [0.55, 0.58, 0.65, 1.0]
+        # Заглушка вспышки при ударе о пол
+        slam: [1.0, 1.0, 1.0, 1.0]
+      props: { top_y: 270.0, bottom_y: 0.0, speed_down: 460.0, speed_up: 140.0, wait_time: 0.8 }
+
+    # 2. СТРЕЛЯЮЩИЙ ЮНИТ (Турель)
+    turret:
+      entity_type: unit
+      team: enemy
+      team_id: 1
+      width: 48
+      height: 48
+      anchor: bottom_center
+      z_layer: 8
+      collider: { shape: rect, size: [42.0, 44.0], offset: [0.0, 22.0] }
+      visuals:
+        idle: mdi:robot-angry
+        windup: [1.0, 0.65, 0.20, 1.0]
+        # Заглушка анимации выстрела (белый квадрат)
+        fire: [1.0, 1.0, 1.0, 1.0]
+      tint_color: '#FF5A5F'
+      props: { fire_interval: 2.2, fire_anim_duration: 0.25, bullet_speed: 360.0, facing_dir: -1.0 }
+
+    enemy_bullet:
+      entity_type: projectile
+      team: enemy
+      team_id: 1
+      width: 18
+      height: 18
+      anchor: center
+      z_layer: 11
+      collider: { shape: circle, radius: 8, is_trigger: true }
+      rigid_body: { mass: 0.1, drag: 0.0 }
+      visuals:
+        default: mdi:circle
+      tint_color: '#FF9F1C'
+      lifetime: 3.5
+      auto_remove: true
+
+    # 3. ЮНИТ СЛАЙМ (Slime)
+    slime:
+      entity_type: unit
+      team: enemy
+      team_id: 1
+      width: 46
+      height: 32
+      anchor: bottom_center
+      z_layer: 8
+      collider: { shape: rect, size: [40.0, 26.0], offset: [0.0, 13.0], is_trigger: true }
+      visuals:
+        idle: mdi:bug
+        # Заглушка анимации гибели слайма при прыжке сверху
+        death: [1.0, 1.0, 1.0, 1.0]
+      tint_color: '#4CE062'
+      props: { speed: 95.0, patrol_min_x: 920.0, patrol_max_x: 1320.0, death_duration: 0.45 }
+
+    # 4. ПАУК / БАРНАКЛ ИЗ HALF-LIFE (висит на потолке и опускает язык)
+    barnacle:
+      entity_type: unit
+      team: enemy
+      team_id: 1
+      width: 54
+      height: 44
+      anchor: bottom_center
+      z_layer: 9
+      collider: { shape: rect, size: [46.0, 36.0], offset: [0.0, 18.0], is_trigger: true }
+      visuals:
+        idle: mdi:spider
+        eat: [1.0, 1.0, 1.0, 1.0]
+      tint_color: '#C77DFF'
+      props: { tongue_max_len: 290.0, tongue_speed: 130.0, pull_speed: 180.0 }
+
+    barnacle_tongue:
+      entity_type: hazard
+      team: enemy
+      team_id: 1
+      width: 10
+      height: 10
+      anchor: bottom_center
+      z_layer: 7
+      collider: { shape: rect, size: [12.0, 10.0], offset: [0.0, 5.0], is_trigger: true }
+      visuals:
+        default: [0.95, 0.45, 0.65, 0.92]
+
+    goal_portal:
+      entity_type: item
+      width: 64
+      height: 84
+      anchor: bottom_center
+      z_layer: 7
+      collider: { shape: rect, size: [44.0, 74.0], offset: [0.0, 37.0], is_trigger: true }
+      visuals: mdi:door-open
+      tint_color: '#73FF8C'
+
+  spawn: [
+    { type: hero, id: player, position: [0.0, 0.0] },
+
+    # Пол, потолок и платформы
+    { type: block_solid, position: [-450.0, -60.0], width: 3100.0, height: 60.0 },
+    { type: block_solid, position: [-450.0, 360.0], width: 3100.0, height: 50.0 },
+    { type: block_solid, position: [520.0, 110.0], width: 300.0, height: 30.0 },
+    { type: block_solid, position: [1380.0, 120.0], width: 300.0, height: 30.0 },
+    { type: block_solid, position: [2250.0, 140.0], width: 300.0, height: 30.0 },
+
+    # 1. Два пресса со сдвигом фазы
+    { type: crusher, id: crusher_1, position: [260.0, 270.0], props: { top_y: 270.0, bottom_y: 0.0, phase_delay: 0.0 } },
+    { type: crusher, id: crusher_2, position: [380.0, 270.0], props: { top_y: 270.0, bottom_y: 0.0, phase_delay: 0.85 } },
+
+    # 2. Стреляющая турель на первой платформе
+    { type: turret, id: turret_1, position: [770.0, 140.0] },
+
+    # 3. Слайм, патрулирующий коридор между платформами
+    { type: slime, id: slime_1, position: [1050.0, 0.0], props: { patrol_min_x: 880.0, patrol_max_x: 1330.0 } },
+
+    # 4. Два паука-барнакла под потолком
+    { type: barnacle, id: barnacle_1, position: [1820.0, 316.0] },
+    { type: barnacle, id: barnacle_2, position: [2040.0, 316.0] },
+
+    # Финишный портал
+    { type: goal_portal, id: portal, position: [2440.0, 170.0] }
+  ]

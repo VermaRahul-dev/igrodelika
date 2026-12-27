@@ -85,7 +85,14 @@ class GameObjectBuilder:
     def build_appearance_2d(cfg: dict[str, Any]) -> Appearance2D:
         """Build an `Appearance2D` module from sprite/visuals keys in `cfg`."""
         raw_visuals = cfg.get("visuals") or cfg.get("assets")
-        initial_state = str(cfg.get("initial_state") or cfg.get("state") or "default").lower()
+        
+        raw_state = cfg.get("initial_state") or cfg.get("state")
+        if raw_state:
+            initial_state = str(raw_state).strip().lower()
+        elif isinstance(raw_visuals, dict) and raw_visuals:
+            initial_state = "default" if "default" in raw_visuals else str(next(iter(raw_visuals.keys()))).strip().lower()
+        else:
+            initial_state = "default"
 
         if isinstance(raw_visuals, str):
             visuals: dict[str, Any] = {"default": raw_visuals}
@@ -99,6 +106,8 @@ class GameObjectBuilder:
             visuals = dict(raw_visuals)
         else:
             visuals = {}
+
+        
 
         raw_tint = cfg.get("tint_color") or cfg.get("tint")
         tint_color = (

@@ -1,11 +1,12 @@
 import ast
 import re
+import textwrap
 from typing import Any
-from ..ast.value_section_nodes import ValueDict
+from ..ast.value_section_nodes import CodeValue, ValueDict
 
 
 class ValueParser:
-    """Parser for scalar and composite values (colors, units, code slots, literals)."""
+    """Parser for scalar and composite values (colors, units, code blocks, literals)."""
 
     UNITS = frozenset({
         'dp', 'px', 'pt', 'em', 'rem', '%', 'vh', 'vw', 'sp', 'in', 'cm', 'mm',
@@ -15,6 +16,18 @@ class ValueParser:
     _HEX_COLOR_RE = re.compile(
         r'^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'
     )
+    _HEX_TOKEN_AT_RE = re.compile(
+        r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-fA-F_])'
+    )
+    _CODE_LANG_HEADER_RE = re.compile(r'^([a-zA-Z][a-zA-Z0-9_+\-]*)[ \t]*\r?\n([\s\S]*)$')
+
+    @classmethod
+    def is_hex_color_literal(cls, s: str) -> bool:
+        """Returns True if `s` (after stripping optional inline comment) is a valid #HEX color."""
+        cleaned = cls._strip_inline_comment(s).strip()
+        if cls._is_single_quoted(cleaned):
+            cleaned = cleaned[1:-1]
+        return bool(cls._HEX_COLOR_RE.match(cleaned))
 
     @classmethod
     def parse(cls, val_str: str, strip_quotes: bool = True) -> Any:
@@ -33,13 +46,22 @@ class ValueParser:
         if s.startswith("{{"):
             return cls._extract_block(s, open_tok="{{", close_tok="}}", wrap_markers=True)
 
-        # 3. MULTILINE TEXT: ''' ... ''' / """ ... """
+        # 3. MULTILINE TEXT OR CODE BLOCK: ''' ... ''' / """ ... """
         if s.startswith("'''") or s.startswith('"""'):
             marker = s[:3]
             inner = cls._extract_block(s, open_tok=marker, close_tok=marker, wrap_markers=False)
+            lang_match = cls._CODE_LANG_HEADER_RE.match(inner)
+            if lang_match:
+                lang = lang_match.group(1).strip().lower()
+                raw_code = lang_match.group(2)
+                code_lines = raw_code.splitlines()
+                if code_lines and not code_lines[-1].strip():
+                    code_lines.pop()
+                clean_code = textwrap.dedent("\n".join(code_lines))
+                return CodeValue(lang=lang, code=clean_code)
             return inner if strip_quotes else s
 
-        # 4. INLINE COMMENTS
+        # 4. INLINE COMMENTS (preserving #HEX colors!)
         s = cls._strip_inline_comment(s)
         if not s:
             return ""
@@ -62,7 +84,7 @@ class ValueParser:
         if s == "{}":
             return ValueDict()
 
-        # 7. INLINE MAPPING: { color: [0.68, 0.74, 0.80, 1.0], tint: #FF0000 }
+        # 8. INLINE MAPPING: { color: [0.68, 0.74, 0.80, 1.0], tint: #FF0000 }
         if cls._is_single_wrapped_mapping(s):
             inner = s[1:-1].strip()
             if not inner:
@@ -83,7 +105,7 @@ class ValueParser:
                 res[k] = v
             return res
 
-        # 8. LIST / TUPLE: [my1.png, my2.png, 100dp] or (100dp, 0)
+        # 9. LIST / TUPLE: [my1.png, my2.png, 100dp] or (100dp, 0)
         if cls._is_single_wrapped_seq(s):
             is_tuple = s.startswith('(')
             inner = s[1:-1].strip()
@@ -94,7 +116,7 @@ class ValueParser:
             parsed = [cls.parse(p, strip_quotes=strip_quotes) for p in parts]
             return tuple(parsed) if is_tuple else parsed
 
-        # 9. STANDARD LITERALS & COMMA-SEPARATED LISTS
+        # 10. STANDARD LITERALS & COMMA-SEPARATED LISTS
         return cls._parse_literal(s, strip_quotes)
 
     @staticmethod
@@ -141,8 +163,8 @@ class ValueParser:
             raise SyntaxError(f"Unexpected data or malformed comment after closing token: '{tail}'")
         return f"{open_tok}{inner}{close_tok}" if wrap_markers else inner
 
-    @staticmethod
-    def _strip_inline_comment(s: str) -> str:
+    @classmethod
+    def _strip_inline_comment(cls, s: str) -> str:
         if '#' not in s:
             return s
         lines_out: list[str] = []
@@ -155,6 +177,8 @@ class ValueParser:
                 elif ch == '"' and not in_s:
                     in_d = not in_d
                 elif ch == '#' and not in_s and not in_d:
+                    if cls._HEX_TOKEN_AT_RE.match(line, i):
+                        continue
                     cut = i
                     break
             cleaned = line[:cut].rstrip()
@@ -224,7 +248,6 @@ class ValueParser:
             buf.append(ch)
         parts.append("".join(buf))
         return parts
-
 
     @staticmethod
     def _is_single_wrapped_mapping(s: str) -> bool:
