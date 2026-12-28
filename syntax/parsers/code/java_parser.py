@@ -10,6 +10,7 @@ from syntax.ast.nodes import (
     EnumNode,
     ImportNode,
     MethodNode,
+    ListNode,
     NewNode,
     PropertyNode,
     StatementNode,
@@ -49,15 +50,18 @@ class JavaParser(BraceCodeParser):
         prefix = self.collect_prefix()
         tok = self.peek()
 
-        # 3. Type declarations: class, interface, enum
-        if tok.type == TokenType.KEYWORD:
-            if tok.value in ("class", "interface"):
-                return self._parse_class_or_interface(prefix)
-            if tok.value == "enum":
-                return self._parse_enum(prefix)
+        # 3. Type declarations: class, interface, enum, record
+        if tok.value in ("class", "interface") and tok.type == TokenType.KEYWORD:
+            return self._parse_class_or_interface(prefix)
+        if tok.value == "enum" and tok.type == TokenType.KEYWORD:
+            return self._parse_enum(prefix)
+        if tok.value == "record" and self.peek(1).type == TokenType.IDENTIFIER:
+            return self._parse_record(prefix)
 
-        # 4. Control flow statements (if, while, for, return, break, continue)
+        # 4. Control flow statements (switch, if, while, for, return, break, continue)
         if prefix.is_empty():
+            if self.check(TokenType.KEYWORD, "switch"):
+                return self._parse_switch()
             ctrl = self.parse_common_statement()
             if ctrl is not None:
                 return ctrl
@@ -86,6 +90,56 @@ class JavaParser(BraceCodeParser):
     # =====================================================================
     # PACKAGE, IMPORTS, CLASSES, INTERFACES & ENUMS
     # =====================================================================
+
+    def _parse_record(self, prefix: DeclPrefix) -> ClassNode:
+        start_tok = self.consume()  # 'record'
+        name = self.expect(TokenType.IDENTIFIER).value
+        generics = self.parse_generic_params()
+
+        self.expect(TokenType.SYMBOL, "(")
+        components: List[PropertyNode] = []
+        if not self.check(TokenType.SYMBOL, ")"):
+            while True:
+                p = self._parse_param()
+                components.append(
+                    PropertyNode(
+                        name=p.name,
+                        type_hint=p.type_hint,
+                        is_mutable=False,
+                        access=AccessLevel.PUBLIC,
+                        is_instance_level=True,
+                        line_number=p.line_number,
+                        col_offset=p.col_offset,
+                    )
+                )
+                if not self.match(TokenType.SYMBOL, ","):
+                    break
+        self.expect(TokenType.SYMBOL, ")")
+
+        base_types: List[TypeNode] = []
+        if self.match(TokenType.KEYWORD, "implements"):
+            while True:
+                base_types.append(self.parse_type())
+                if not self.match(TokenType.SYMBOL, ","):
+                    break
+
+        prev_class = self._current_class_name
+        self._current_class_name = name
+        try:
+            body = self.parse_brace_block(Scope.CLASS)
+        finally:
+            self._current_class_name = prev_class
+
+        node = ClassNode(
+            name=name,
+            base_types=base_types,
+            is_value_type=True,
+            generics=generics,
+            body=[*components, *body],
+            specifiers=[*prefix.modifiers, "record"],
+            annotations=prefix.annotations,
+        )
+        return self._span(node, prefix.start_token or start_tok)  # type: ignore
 
     def _parse_package(self) -> ImportNode:
         start_tok = self.expect(TokenType.KEYWORD, "package")
@@ -371,11 +425,77 @@ class JavaParser(BraceCodeParser):
             return typed
         return super().parse_for_init()
 
+    def _parse_switch(self) -> StatementNode:
+        start_tok = self.expect(TokenType.KEYWORD, "switch")
+        self.expect(TokenType.SYMBOL, "(")
+        cond = self.parse_expression()
+        self.expect(TokenType.SYMBOL, ")")
+        self.expect(TokenType.SYMBOL, "{")
+
+        cases: List[StatementNode] = []
+        while not self.is_at_end() and not self.check(TokenType.SYMBOL, "}"):
+            if self.check(TokenType.KEYWORD, "case"):
+                case_tok = self.consume()
+                case_val = self.parse_expression()
+                self.expect(TokenType.SYMBOL, ":")
+                body: List[ASTNode] = []
+                while (
+                    not self.is_at_end()
+                    and not self.check(TokenType.SYMBOL, "}")
+                    and not self.check(TokenType.KEYWORD, "case")
+                    and not self.check(TokenType.KEYWORD, "default")
+                ):
+                    item = self.parse_block_item()
+                    if item is not None:
+                        body.append(item)
+                case_node = StatementNode(type=StatementType.CASE, condition=case_val, body=body)
+                cases.append(self._span(case_node, case_tok))  # type: ignore
+            elif self.check(TokenType.KEYWORD, "default"):
+                def_tok = self.consume()
+                self.expect(TokenType.SYMBOL, ":")
+                body = []
+                while (
+                    not self.is_at_end()
+                    and not self.check(TokenType.SYMBOL, "}")
+                    and not self.check(TokenType.KEYWORD, "case")
+                    and not self.check(TokenType.KEYWORD, "default")
+                ):
+                    item = self.parse_block_item()
+                    if item is not None:
+                        body.append(item)
+                def_node = StatementNode(type=StatementType.CASE, condition=None, body=body)
+                cases.append(self._span(def_node, def_tok))  # type: ignore
+            else:
+                self.consume()
+
+        end_tok = self.expect(TokenType.SYMBOL, "}")
+        sw_node = StatementNode(type=StatementType.SWITCH, condition=cond, body=cases)
+        return self._span(sw_node, start_tok, end_tok)  # type: ignore
+
     def _parse_primary(self) -> BaseExpression:
-        # Support Java `new Enemy(100)` or `new ArrayList<>()`
+        # Support Java array initializer `{1, 2, 3}`
+        if self.check(TokenType.SYMBOL, "{"):
+            start_tok = self.consume()
+            elements: List[BaseExpression] = []
+            while not self.is_at_end() and not self.check(TokenType.SYMBOL, "}"):
+                elements.append(self.parse_expression())
+                if not self.match(TokenType.SYMBOL, ","):
+                    break
+            end_tok = self.expect(TokenType.SYMBOL, "}")
+            node = ListNode(elements=elements)
+            return self._span(node, start_tok, end_tok)  # type: ignore
+
+        # Support Java `new Enemy(100)` or `new int[]{1, 2, 3}`
         if self.check(TokenType.KEYWORD, "new"):
             start_tok = self.consume()
             type_ref = self.parse_type()
+            while self.match(TokenType.SYMBOL, "["):
+                if not self.check(TokenType.SYMBOL, "]"):
+                    self.parse_expression()
+                self.expect(TokenType.SYMBOL, "]")
+                type_ref.name = f"{type_ref.name}[]"
+            if self.check(TokenType.SYMBOL, "{"):
+                return self._parse_primary()
             args: List[BaseExpression] = []
             if self.match(TokenType.SYMBOL, "("):
                 args, _ = self._parse_call_arguments()
@@ -383,6 +503,8 @@ class JavaParser(BraceCodeParser):
             node = NewNode(type_ref=type_ref, arguments=args)
             return self._span(node, start_tok)  # type: ignore
         return super()._parse_primary()
+
+
 
     def _parse_assign_or_expr(self) -> ASTNode:
         start_tok = self.peek()

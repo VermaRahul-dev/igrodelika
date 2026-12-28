@@ -15,7 +15,7 @@ from syntax.ast.nodes import (
     StatementType,
     TypeNode,
     UnaryOpNode,
-    VariableNode,DictNode, ListNode
+    VariableNode,DictNode, ListNode,BinaryOpNode, CallNode, LiteralNode
 )
 from syntax.lexer.base_lexer import Token, TokenType
 from syntax.parsers.code.base_code_parser import DeclPrefix, ParseError, Scope
@@ -198,11 +198,15 @@ class JsParser(BraceCodeParser):
         self.match(TokenType.SYMBOL, "*")  # Optional generator `function*`
         name = self.expect(TokenType.IDENTIFIER).value
         params = self._parse_param_list()
+        return_type: Optional[TypeNode] = None
+        if self.match(TokenType.SYMBOL, ":"):
+            return_type = self.parse_type()
         body = self.parse_brace_block(Scope.FUNCTION)
 
         node = MethodNode(
             name=name,
             parameters=params,
+            return_type=return_type,
             body=body,
             annotations=prefix.annotations,
             access=AccessLevel.PUBLIC,
@@ -211,7 +215,7 @@ class JsParser(BraceCodeParser):
             is_global=(self.current_scope == Scope.MODULE),
         )
         return self._span(node, prefix.start_token or start_tok)  # type: ignore
-
+    
     def _parse_param_list(self) -> List[VariableNode]:
         self.expect(TokenType.SYMBOL, "(")
         params: List[VariableNode] = []
@@ -220,10 +224,15 @@ class JsParser(BraceCodeParser):
                 p_start = self.peek()
                 is_vararg = bool(self.match(TokenType.SYMBOL, "..."))
                 name_tok = self.expect(TokenType.IDENTIFIER)
+                self.match(TokenType.SYMBOL, "?")  # Optional TS param `x?: number`
+                type_hint: Optional[TypeNode] = None
+                if self.match(TokenType.SYMBOL, ":"):
+                    type_hint = self.parse_type()
                 default_val = self.parse_expression() if self.match(TokenType.SYMBOL, "=") else None
 
                 p_node = VariableNode(
                     name=name_tok.value,
+                    type_hint=type_hint,
                     initial_value=default_val,
                     is_vararg=is_vararg,
                 )
@@ -296,9 +305,13 @@ class JsParser(BraceCodeParser):
         items: List[VariableNode] = []
         while True:
             name_tok = self.expect(TokenType.IDENTIFIER)
+            type_hint: Optional[TypeNode] = None
+            if self.match(TokenType.SYMBOL, ":"):
+                type_hint = self.parse_type()
             init_val = self.parse_expression() if self.match(TokenType.SYMBOL, "=") else None
             v_node = VariableNode(
                 name=name_tok.value,
+                type_hint=type_hint,
                 initial_value=init_val,
                 is_mutable=is_mutable,
             )
@@ -364,3 +377,39 @@ class JsParser(BraceCodeParser):
         self.match(TokenType.SYMBOL, ";")
         stmt = StatementNode(type=StatementType.EXPR, value=expr)
         return self._span(stmt, start_tok)
+
+    def parse_expression(self, min_prec: int = 1) -> BaseExpression:
+        expr = super().parse_expression(min_prec=min_prec)
+        # Nullish coalescing operator: `a ?? b`
+        if min_prec <= 1 and self.match(TokenType.SYMBOL, "??"):
+            right = self.parse_expression(min_prec=1)
+            node = BinaryOpNode(left=expr, op="??", right=right)
+            node.line_number, node.col_offset = expr.line_number, expr.col_offset
+            node.pos, node.pos_after = expr.pos, right.pos_after
+            return node
+        # Arrow function: `x => expr` or `(a, b) => { ... }`
+        if min_prec <= 1 and self.match(TokenType.SYMBOL, "=>"):
+            if self.check(TokenType.SYMBOL, "{"):
+                self.parse_brace_block(Scope.FUNCTION)
+            else:
+                _ = self.parse_expression(min_prec=1)
+            call = CallNode(callee=VariableNode(name="arrow"), arguments=[])
+            call.line_number, call.col_offset = expr.line_number, expr.col_offset
+            call.pos, call.pos_after = expr.pos, self.tokens[max(0, self.pos - 1)].end
+            return call
+        return expr
+
+    def parse_type(self) -> TypeNode:
+        if self.check(TokenType.KEYWORD) and self.peek().value in ("null", "undefined"):
+            tok = self.consume()
+            node = TypeNode(name=tok.value, is_primitive=True, is_nullable=True)
+            return self._span(node, tok)  # type: ignore
+
+        t = super().parse_type()
+        while self.match(TokenType.SYMBOL, "|"):
+            other = self.parse_type()
+            if other.name in ("null", "undefined", "None"):
+                t.is_nullable = True
+            else:
+                t.name = f"{t.name} | {other.name}"
+        return t

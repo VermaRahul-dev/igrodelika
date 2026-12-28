@@ -8,7 +8,7 @@ from syntax.ast.nodes import (
     PropertyNode,
     StatementNode,
     TupleNode,
-    VariableNode,
+    VariableNode,ClassNode
 )
 from syntax.codegen.brace_codegen import BraceCodeGenerator
 
@@ -85,3 +85,19 @@ class JsCodeGenerator(BraceCodeGenerator):
         self.emit(f"for ({init_str}; {cond_str}; {upd_str}) {{")
         self._emit_block_body(stmt.body)
         self.emit("}")
+
+    def _emit_class(self, node: ClassNode) -> None:
+        bases = f" extends {', '.join(self.render_type(b) for b in node.base_types)}" if node.base_types else ""
+        self.emit(f"class {node.name}{bases} {{")
+        self.indent()
+        for item in node.body:
+            if isinstance(item, PropertyNode):
+                self._emit_property(item)
+            elif isinstance(item, MethodNode):
+                self._emit_method(item, in_class=True)
+            elif isinstance(item, ClassNode):
+                self._emit_class(item)
+        self.dedent()
+        self.emit("}")
+        self.emit()
+

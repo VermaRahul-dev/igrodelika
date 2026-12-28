@@ -40,7 +40,7 @@ class CppParser(BraceCodeParser):
     def parse_block_item(self) -> Optional[ASTNode]:
         if self._pending_items:
             return self._pending_items.pop(0)
-        
+
         # 1. Preprocessor / shader directives: #include, #version, #pragma, #define
         if self.check(TokenType.SYMBOL, "#"):
             return self._parse_directive()
@@ -62,6 +62,32 @@ class CppParser(BraceCodeParser):
             self._current_access = level_map[tok.value]
             node = AccessSpecifierNode(access=self._current_access)
             return self._span(node, tok)
+
+        # 2.5. C/C++ goto and statement labels (`goto end;` / `end:`)
+        if (
+            self.current_scope in (Scope.FUNCTION, Scope.BLOCK)
+            and self.peek().value == "goto"
+            and self.peek(1).type == TokenType.IDENTIFIER
+        ):
+            goto_tok = self.consume()
+            lbl_tok = self.consume()
+            end_tok = self.expect(TokenType.SYMBOL, ";")
+            lbl_node = VariableNode(name=lbl_tok.value)
+            self._span(lbl_node, lbl_tok)
+            stmt = StatementNode(type=StatementType.GOTO, target=lbl_node)
+            return self._span(stmt, goto_tok, end_tok)
+
+        if (
+            self.current_scope == Scope.FUNCTION
+            and self.check(TokenType.IDENTIFIER)
+            and self.peek(1).value == ":"
+        ):
+            lbl_tok = self.consume()
+            colon_tok = self.consume()
+            lbl_node = VariableNode(name=lbl_tok.value)
+            self._span(lbl_node, lbl_tok)
+            stmt = StatementNode(type=StatementType.LABEL, target=lbl_node)
+            return self._span(stmt, lbl_tok, colon_tok)
 
         # 3. Accumulate prefix: @annotations, `template <...>`, modifiers (`static`, `virtual`, `const`)
         prefix = self.collect_prefix()
@@ -111,6 +137,7 @@ class CppParser(BraceCodeParser):
 
         # 8. Assignment or standalone expression statement
         return self._parse_assign_or_expr()
+
 
     # =====================================================================
     # DIRECTIVES, NAMESPACES, CLASSES & ENUMS
@@ -244,8 +271,39 @@ class CppParser(BraceCodeParser):
             part = self.expect(TokenType.IDENTIFIER)
             name = f"{name}::{part.value}"
 
+        # C++ operator overloading: `Vec operator+(...)`, `int operator[](...)`, `void operator()(...)`
+        if name == "operator" or name.endswith("::operator"):
+            op_tok = self.consume()
+            op = op_tok.value
+            if op == "(":
+                self.expect(TokenType.SYMBOL, ")")
+                name = f"{name}()"
+            elif op == "[":
+                self.expect(TokenType.SYMBOL, "]")
+                name = f"{name}[]"
+            elif op in ("new", "delete"):
+                if self.match(TokenType.SYMBOL, "["):
+                    self.expect(TokenType.SYMBOL, "]")
+                    name = f"{name} {op}[]"
+                else:
+                    name = f"{name} {op}"
+            else:
+                name = f"{name}{op}"
+
         if self.check(TokenType.SYMBOL, "("):
-            return self._parse_function_tail(prefix, return_type=var_type, name=name, start_tok=start_tok)
+            fn = self.try_parse(
+                lambda: self._parse_function_tail(prefix, return_type=var_type, name=name, start_tok=start_tok)
+            )
+            if fn is not None:
+                return fn
+            # Direct-initialized variable with constructor args: `Enemy e(100);`
+            self.expect(TokenType.SYMBOL, "(")
+            args, _ = self._parse_call_arguments()
+            self.expect(TokenType.SYMBOL, ")")
+            end_tok = self.expect(TokenType.SYMBOL, ";")
+            init_val = NewNode(type_ref=var_type, arguments=args)
+            v_node = VariableNode(name=name, type_hint=var_type, initial_value=init_val, is_mutable=True)
+            return self.build_var_decl([v_node], start_tok, end_tok)
 
         # Otherwise -> one or more variables/fields separated by ','
         is_const = "const" in prefix.modifiers or "constexpr" in prefix.modifiers
@@ -305,6 +363,8 @@ class CppParser(BraceCodeParser):
             return props[0]
 
         return self.build_var_decl(items, start_tok, end_tok)
+
+
 
     def _parse_function_tail(
         self,

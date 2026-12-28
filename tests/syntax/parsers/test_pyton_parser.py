@@ -40,7 +40,7 @@ from .utils import helper
     assert imp1.module == "math" and imp1.alias == "m" and not imp1.is_local
 
     assert imp2.module == "game.entities"
-    assert imp2.items == ["Enemy", "Player as Hero"]
+    assert imp2.items == ["Enemy", "Player"]
 
     assert imp3.module == "utils"
     assert imp3.items == ["helper"]

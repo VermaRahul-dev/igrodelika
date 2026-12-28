@@ -15,7 +15,7 @@ from syntax.ast.nodes import (
     StatementNode,
     StatementType,
     TypeNode,
-    VariableNode,
+    VariableNode,BinaryOpNode, CallNode, DictNode, ListNode
 )
 from syntax.lexer.base_lexer import Token, TokenType
 from syntax.parsers.code.base_code_parser import DeclPrefix, ParseError, Scope
@@ -334,3 +334,61 @@ class SwiftParser(BraceCodeParser):
         self.match(TokenType.SYMBOL, ";")
         stmt = StatementNode(type=StatementType.EXPR, value=expr)
         return self._span(stmt, start_tok)
+
+    def parse_expression(self, min_prec: int = 1) -> BaseExpression:
+        expr = super().parse_expression(min_prec=min_prec)
+        # Swift nil-coalescing operator: `a ?? b`
+        if min_prec <= 1 and self.match(TokenType.SYMBOL, "??"):
+            right = self.parse_expression(min_prec=1)
+            node = BinaryOpNode(left=expr, op="??", right=right)
+            node.line_number, node.col_offset = expr.line_number, expr.col_offset
+            node.pos, node.pos_after = expr.pos, right.pos_after
+            return node
+        return expr
+
+    def _parse_primary(self) -> BaseExpression:
+        # Swift closure literal: `{ x in x + 1 }`
+        if self.check(TokenType.SYMBOL, "{"):
+            start_tok = self.consume()
+            depth = 1
+            while not self.is_at_end() and depth > 0:
+                t = self.consume()
+                if t.type == TokenType.SYMBOL and t.value == "{":
+                    depth += 1
+                elif t.type == TokenType.SYMBOL and t.value == "}":
+                    depth -= 1
+            call = CallNode(callee=VariableNode(name="closure"), arguments=[])
+            return self._span(call, start_tok)  # type: ignore
+
+        # Swift array or dictionary literal: `[1, 2]` or `["a": 1, "b": 2]` or `[:]`
+        if self.match(TokenType.SYMBOL, "["):
+            start_tok = self.tokens[max(0, self.pos - 1)]
+            if self.match(TokenType.SYMBOL, ":"):
+                end_tok = self.expect(TokenType.SYMBOL, "]")
+                return self._span(DictNode(keys=[], values=[]), start_tok, end_tok)  # type: ignore
+            if self.match(TokenType.SYMBOL, "]"):
+                end_tok = self.tokens[max(0, self.pos - 1)]
+                return self._span(ListNode(elements=[]), start_tok, end_tok)  # type: ignore
+
+            first = self.parse_expression()
+            if self.match(TokenType.SYMBOL, ":"):
+                keys: List[BaseExpression] = [first]
+                values: List[BaseExpression] = [self.parse_expression()]
+                while self.match(TokenType.SYMBOL, ","):
+                    if self.check(TokenType.SYMBOL, "]"):
+                        break
+                    keys.append(self.parse_expression())
+                    self.expect(TokenType.SYMBOL, ":")
+                    values.append(self.parse_expression())
+                end_tok = self.expect(TokenType.SYMBOL, "]")
+                return self._span(DictNode(keys=keys, values=values), start_tok, end_tok)  # type: ignore
+
+            elements: List[BaseExpression] = [first]
+            while self.match(TokenType.SYMBOL, ","):
+                if self.check(TokenType.SYMBOL, "]"):
+                    break
+                elements.append(self.parse_expression())
+            end_tok = self.expect(TokenType.SYMBOL, "]")
+            return self._span(ListNode(elements=elements), start_tok, end_tok)  # type: ignore
+
+        return super()._parse_primary()

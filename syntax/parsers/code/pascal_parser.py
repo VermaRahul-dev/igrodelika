@@ -18,6 +18,7 @@ from syntax.ast.nodes import (
     TypeNode,
     UnaryOpNode,
     VariableNode,
+    CallNode
 )
 from syntax.lexer.base_lexer import Token, TokenType
 from syntax.parsers.code.base_code_parser import BaseCodeParser, ParseError, Scope
@@ -26,6 +27,7 @@ PASCAL_PRECEDENCE: Dict[str, int] = {
     "or": 2,
     "xor": 2,
     "and": 3,
+    "not": 4,
     "=": 5,
     "<>": 5,
     "<": 5,
@@ -48,6 +50,7 @@ PASCAL_PRIMITIVES = {
     "real", "single", "double", "extended", "boolean", "char", "string", "pointer",
 }
 
+
 class PascalParser(BaseCodeParser):
     """Universal Pascal parser supporting Turbo Pascal, Free Pascal, and Delphi."""
 
@@ -57,7 +60,6 @@ class PascalParser(BaseCodeParser):
     def __init__(self, tokens: List[Token], file_path: str = "", source_text: str = ""):
         super().__init__(tokens, file_path=file_path, source_text=source_text)
         self._pending_nodes: List[ASTNode] = []
-
 
     def parse_top_level(self) -> Optional[ASTNode]:
         if self._pending_nodes:
@@ -135,7 +137,8 @@ class PascalParser(BaseCodeParser):
             if not self.match(TokenType.SYMBOL, ","):
                 break
         end_tok = self.expect(TokenType.SYMBOL, ";")
-        node = ImportNode(module=items[0] if len(items) == 1 else "uses", items=items)
+
+        node = ImportNode(module="", items=items)
         return self._span(node, start_tok, end_tok)  # type: ignore
 
     def _skip_label_decl(self) -> None:
@@ -177,7 +180,6 @@ class PascalParser(BaseCodeParser):
                 end_tok,
             )
             self._pending_nodes.append(stmt)
-
     def _parse_var_section(self) -> None:
         self.expect(TokenType.KEYWORD, "var")
         while not self.is_at_end() and not self._is_section_keyword():
@@ -312,6 +314,12 @@ class PascalParser(BaseCodeParser):
             elem_type = self._parse_type()
             return self._span(TypeNode(name="array", arguments=[elem_type]), start_tok)  # type: ignore
 
+        # Set type: `set of Char` or `set of TColor`
+        if self.match(TokenType.KEYWORD, "set"):
+            self.expect(TokenType.KEYWORD, "of")
+            elem_type = self._parse_type()
+            return self._span(TypeNode(name="set", arguments=[elem_type]), start_tok)  # type: ignore
+
         ptr_depth = 1 if self.match(TokenType.SYMBOL, "^") else 0
         ident = self.expect(TokenType.IDENTIFIER)
         is_prim = ident.value.lower() in PASCAL_PRIMITIVES
@@ -325,6 +333,7 @@ class PascalParser(BaseCodeParser):
         self,
         default_access: AccessLevel = AccessLevel.PUBLIC,
         is_in_class: bool = False,
+        is_nested: bool = False,
     ) -> MethodNode:
         kind_tok = self.consume()  # procedure, function, constructor, destructor
         kind = kind_tok.value.lower()
@@ -379,8 +388,9 @@ class PascalParser(BaseCodeParser):
             self.expect(TokenType.SYMBOL, ";")
 
         # Interface declaration inside `class` / `unit interface` has no `begin` body
-        if is_in_class and not self.check(TokenType.KEYWORD) or (
-            is_in_class and self.peek().value.lower() not in ("var", "const", "type", "label", "begin")
+        if is_in_class and not (
+            self.check(TokenType.KEYWORD)
+            and self.peek().value.lower() in ("var", "const", "type", "label", "begin")
         ):
             node = MethodNode(
                 name=name,
@@ -394,19 +404,21 @@ class PascalParser(BaseCodeParser):
             )
             return self._span(node, kind_tok)  # type: ignore
 
-        # Local declarations (`var`, `const`, `type`, `label`) before `begin`
+        # Local declarations (`var`, `const`, `type`, `label`, nested `procedure`/`function`) before `begin`
         local_decls: List[ASTNode] = []
         while not self.is_at_end() and not self.check(TokenType.KEYWORD, "begin"):
             if self.check(TokenType.KEYWORD, "var"):
-                v_stmt = self._parse_var_section()
-                if v_stmt is not None:
-                    local_decls.append(v_stmt)
+                self._parse_var_section()
+                while self._pending_nodes:
+                    local_decls.append(self._pending_nodes.pop(0))
             elif self.check(TokenType.KEYWORD, "const"):
-                c_stmt = self._parse_const_section()
-                if c_stmt is not None:
-                    local_decls.append(c_stmt)
+                self._parse_const_section()
+                while self._pending_nodes:
+                    local_decls.append(self._pending_nodes.pop(0))
             elif self.check(TokenType.KEYWORD, "label"):
                 self._skip_label_decl()
+            elif self.check(TokenType.KEYWORD) and self.peek().value.lower() in ("procedure", "function"):
+                local_decls.append(self._parse_subprogram(is_nested=True))
             else:
                 break
 
@@ -420,10 +432,12 @@ class PascalParser(BaseCodeParser):
             body=body,
             access=default_access,
             is_instance_level=("." in name),
-            is_global=("." not in name),
+            is_global=(not is_nested and "." not in name),
             is_constructor=(kind == "constructor"),
         )
         return self._span(node, kind_tok)  # type: ignore
+
+
     # =====================================================================
     # COMPOUND BLOCKS (BEGIN..END) & STATEMENTS
     # =====================================================================
@@ -453,9 +467,7 @@ class PascalParser(BaseCodeParser):
 
     def _parse_statement(self) -> Optional[ASTNode]:
         if self.check(TokenType.KEYWORD, "begin"):
-            # Nested compound block inside if/while/for
             nested = self._parse_compound_block()
-            # Wrap or return statements cleanly
             return StatementNode(type=StatementType.IF, condition=LiteralNode(value=True, raw_type="bool"), body=nested)
 
         # Label prefix: `10: x := 1;` or `loop_start: x := 1;`
@@ -474,6 +486,8 @@ class PascalParser(BaseCodeParser):
 
         if kw == "if":
             return self._parse_if()
+        if kw == "case":
+            return self._parse_case()
         if kw == "while":
             return self._parse_while()
         if kw == "for":
@@ -517,6 +531,37 @@ class PascalParser(BaseCodeParser):
 
         node = StatementNode(type=StatementType.IF, condition=cond, body=body, else_body=else_body)
         return self._span(node, start_tok)  # type: ignore
+
+    def _parse_case(self) -> StatementNode:
+        start_tok = self.expect(TokenType.KEYWORD, "case")
+        cond = self.parse_expression()
+        self.expect(TokenType.KEYWORD, "of")
+
+        cases: List[StatementNode] = []
+        else_body: List[ASTNode] = []
+        while not self.is_at_end() and not self.check(TokenType.KEYWORD, "end"):
+            if self.match(TokenType.SYMBOL, ";"):
+                continue
+            if self.match(TokenType.KEYWORD, "else"):
+                else_body = self._parse_single_or_compound_body()
+                self.match(TokenType.SYMBOL, ";")
+                break
+
+            label_tok = self.peek()
+            cond_items: List[BaseExpression] = [self.parse_expression()]
+            while self.match(TokenType.SYMBOL, ","):
+                cond_items.append(self.parse_expression())
+            self.expect(TokenType.SYMBOL, ":")
+            c_body = self._parse_single_or_compound_body()
+            self.match(TokenType.SYMBOL, ";")
+
+            for cv in cond_items:
+                c_node = StatementNode(type=StatementType.CASE, condition=cv, body=c_body)
+                cases.append(self._span(c_node, label_tok))  # type: ignore
+
+        end_tok = self.expect(TokenType.KEYWORD, "end")
+        sw_node = StatementNode(type=StatementType.SWITCH, condition=cond, body=cases, else_body=else_body)
+        return self._span(sw_node, start_tok, end_tok)  # type: ignore
 
 
     def _parse_while(self) -> StatementNode:
@@ -569,7 +614,6 @@ class PascalParser(BaseCodeParser):
             self.match(TokenType.SYMBOL, ";")
         self.expect(TokenType.KEYWORD, "until")
         cond = self.parse_expression()
-        # Repeat-until runs until `cond` is true -> equivalent to while not(cond)
         neg_cond = UnaryOpNode(op="not", operand=cond, is_postfix=False)
         node = StatementNode(type=StatementType.WHILE, condition=neg_cond, body=body)
         return self._span(node, start_tok)  # type: ignore
@@ -585,12 +629,24 @@ class PascalParser(BaseCodeParser):
         self._span(target, lbl_tok)
         return self._span(StatementNode(type=StatementType.GOTO, target=target), start_tok)  # type: ignore
 
+    def _parse_postfix(self) -> BaseExpression:
+        expr = super()._parse_postfix()
+        while self.check(TokenType.SYMBOL) and self.peek().value == "^":
+            op_tok = self.consume()
+            un = UnaryOpNode(op="^", operand=expr, is_postfix=True)
+            expr = self._span(un, op_tok)  # type: ignore
+        return expr
+
     def _parse_unary(self) -> BaseExpression:
         tok = self.peek()
         if tok.type == TokenType.KEYWORD and tok.value.lower() == "not":
             self.consume()
-            operand = self._parse_unary()
+            operand = self.parse_expression(min_prec=5)
             return self._span(UnaryOpNode(op="not", operand=operand, is_postfix=False), tok)  # type: ignore
+        if tok.type == TokenType.SYMBOL and tok.value == "@":
+            self.consume()
+            operand = self._parse_unary()
+            return self._span(UnaryOpNode(op="@", operand=operand, is_postfix=False), tok)  # type: ignore
         return super()._parse_unary()
 
     def _parse_assign_or_call(self) -> StatementNode:
@@ -599,4 +655,19 @@ class PascalParser(BaseCodeParser):
         if self.match(TokenType.SYMBOL, ":="):
             val = self.parse_expression()
             return self._span(StatementNode(type=StatementType.ASSIGN, operator=":=", target=expr, value=val), start_tok)  # type: ignore
+        if isinstance(expr, VariableNode) and expr.name.lower() in (
+            "writeln", "write", "readln", "read", "halt", "clrscr", "randomize"
+        ):
+            args: List[BaseExpression] = []
+            while (
+                not self.is_at_end()
+                and not self.check(TokenType.SYMBOL, ";")
+                and not (self.check(TokenType.KEYWORD) and self.peek().value.lower() in ("end", "else"))
+            ):
+                if self.match(TokenType.SYMBOL, ","):
+                    continue
+                args.append(self.parse_expression())
+            call = CallNode(callee=expr, arguments=args)
+            self._span(call, start_tok)
+            return self._span(StatementNode(type=StatementType.EXPR, value=call), start_tok)  # type: ignore
         return self._span(StatementNode(type=StatementType.EXPR, value=expr), start_tok)  # type: ignore

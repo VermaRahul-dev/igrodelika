@@ -23,12 +23,6 @@ class CppCodeGenerator(BraceCodeGenerator):
     LANG_NAME = "cpp"
     DEFAULT_TYPE = "auto"
 
-    def _register_import_for_call(self, target_call: str) -> None:
-        if target_call == "std::cout" or target_call == "std::cin":
-            self._required_imports.add("#include <iostream>")
-        elif target_call.startswith("std::sqrt") or target_call.startswith("std::sin") or target_call.startswith("std::cos") or target_call.startswith("std::abs"):
-            self._required_imports.add("#include <cmath>")
-
     def render_type(self, t: Optional[TypeNode]) -> str:
         if t is None:
             return "auto"
@@ -50,7 +44,7 @@ class CppCodeGenerator(BraceCodeGenerator):
         return f"{{{elems}}}"
 
     def _emit_import(self, node: ImportNode) -> None:
-        if node.is_local:
-            self.emit(f'#include "{node.module}"')
-        else:
-            self.emit(f"#include <{node.module}>")
+     if node.is_local:
+         self._required_imports.add(f'#include "{node.module}"')
+     else:
+         self._required_imports.add(f"#include <{node.module}>")

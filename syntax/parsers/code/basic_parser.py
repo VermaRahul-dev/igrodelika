@@ -22,6 +22,7 @@ BASIC_PRECEDENCE: Dict[str, int] = {
     "or": 2,
     "xor": 2,
     "and": 3,
+    "not": 4,
     "=": 5,
     "<>": 5,
     "<": 5,
@@ -36,6 +37,7 @@ BASIC_PRECEDENCE: Dict[str, int] = {
     "\\": 12,
     "^": 14,
 }
+
 
 # Built-in graphics/IO commands parsed as CallNode for easy game runtime binding
 BASIC_IO_COMMANDS = {
@@ -108,6 +110,8 @@ class BasicParser(BaseCodeParser):
             return self._parse_while()
         if kw == "do":
             return self._parse_do_loop()
+        if kw == "select":
+            return self._parse_select()
         if kw == "goto":
             return self._parse_jump(StatementType.GOTO)
         if kw == "gosub":
@@ -126,8 +130,14 @@ class BasicParser(BaseCodeParser):
             return self._span(StatementNode(type=StatementType.BREAK), tok)
 
         if kw in ("end", "stop"):
+            # `END SELECT`, `END IF`, `END FUNCTION`, `END SUB`, `END TYPE` are block terminators, not `RETURN`
+            if kw == "end" and self.peek(1).type == TokenType.KEYWORD and self.peek(1).value.lower() in (
+                "select", "if", "function", "sub", "type", "def"
+            ):
+                return None
             self.consume()
             return self._span(StatementNode(type=StatementType.RETURN), tok)
+        
         if kw in BASIC_IO_COMMANDS:
             return self._parse_io_command()
         if kw == "let":
@@ -272,14 +282,16 @@ class BasicParser(BaseCodeParser):
             if not self.match(TokenType.SYMBOL, ","):
                 break
 
-        # Propagate trailing shared type (`DIM a, b, c AS INTEGER`) to untyped preceding items
-        if len(items) > 1 and items[-1].type_hint is not None:
-            shared_type = items[-1].type_hint
-            for item in items[:-1]:
-                if item.type_hint is None:
-                    item.type_hint = shared_type
+        # Propagate each `AS Type` backwards to preceding untyped items (`DIM a, b AS INTEGER, c`)
+        pending_type: Optional[TypeNode] = None
+        for item in reversed(items):
+            if item.type_hint is not None:
+                pending_type = item.type_hint
+            elif pending_type is not None:
+                item.type_hint = pending_type
 
         return self.build_var_decl(items, kw_tok)
+
 
 
     # =====================================================================
@@ -291,23 +303,18 @@ class BasicParser(BaseCodeParser):
         cond = self.parse_expression()
         self.expect(TokenType.KEYWORD, "then")
 
-        # Mode A: Single-line IF (Sinclair BASIC / GW-BASIC): `IF x > 10 THEN GOTO 100: PRINT "OK"`
+        # Mode A: Single-line IF (`IF x > 10 THEN stmt1 : stmt2`)
+        # Note: `:` terminates the single-line IF so `stmt2` runs unconditionally after the IF
         if not self.check(TokenType.NEWLINE) and not self.is_at_end():
             body: List[ASTNode] = []
-            while not self.is_at_end() and not self.check(TokenType.NEWLINE):
-                if self.match(TokenType.SYMBOL, ":"):
-                    continue
-                if self.check(TokenType.KEYWORD, "else"):
-                    break
+            if not self.check(TokenType.KEYWORD, "else") and not self.check(TokenType.SYMBOL, ":"):
                 stmt = self._parse_line_or_statement()
                 if stmt is not None:
                     body.append(stmt)
 
             else_body: List[ASTNode] = []
             if self.match(TokenType.KEYWORD, "else"):
-                while not self.is_at_end() and not self.check(TokenType.NEWLINE):
-                    if self.match(TokenType.SYMBOL, ":"):
-                        continue
+                if not self.check(TokenType.NEWLINE) and not self.check(TokenType.SYMBOL, ":") and not self.is_at_end():
                     stmt = self._parse_line_or_statement()
                     if stmt is not None:
                         else_body.append(stmt)
@@ -381,6 +388,57 @@ class BasicParser(BaseCodeParser):
         return self._span(node, start_tok)  # type: ignore
 
 
+
+    def _parse_select(self) -> StatementNode:
+        """Parses `SELECT CASE expr ... CASE val1, val2 ... CASE ELSE ... END SELECT`."""
+        start_tok = self.expect(TokenType.KEYWORD, "select")
+        self.expect(TokenType.KEYWORD, "case")
+        cond = self.parse_expression()
+        self._consume_stmt_sep()
+
+        cases: List[StatementNode] = []
+        while not self.is_at_end():
+            self._consume_stmt_sep()
+            if (
+                self.check(TokenType.KEYWORD, "end")
+                and self.peek(1).type == TokenType.KEYWORD
+                and self.peek(1).value.lower() == "select"
+            ):
+                self.consume()
+                self.consume()
+                break
+
+            if self.check(TokenType.KEYWORD, "case"):
+                case_tok = self.consume()
+                case_val: Optional[BaseExpression] = None
+                if not self.match(TokenType.KEYWORD, "else"):
+                    case_val = self.parse_expression()
+                    while self.match(TokenType.SYMBOL, ","):
+                        _ = self.parse_expression()
+                self._consume_stmt_sep()
+
+                body: List[ASTNode] = []
+                while not self.is_at_end():
+                    self._consume_stmt_sep()
+                    if self.check(TokenType.KEYWORD, "case"):
+                        break
+                    if (
+                        self.check(TokenType.KEYWORD, "end")
+                        and self.peek(1).type == TokenType.KEYWORD
+                        and self.peek(1).value.lower() == "select"
+                    ):
+                        break
+                    stmt = self._parse_line_or_statement()
+                    if stmt is not None:
+                        body.append(stmt)
+                c_node = StatementNode(type=StatementType.CASE, condition=case_val, body=body)
+                cases.append(self._span(c_node, case_tok))  # type: ignore
+            else:
+                self.consume()
+
+        sw_node = StatementNode(type=StatementType.SWITCH, condition=cond, body=cases)
+        return self._span(sw_node, start_tok)  # type: ignore
+
     # =====================================================================
     # LOOPS & JUMPS: FOR..NEXT, WHILE..WEND, DO..LOOP, GOTO, GOSUB
     # =====================================================================
@@ -444,15 +502,21 @@ class BasicParser(BaseCodeParser):
     def _parse_do_loop(self) -> StatementNode:
         start_tok = self.expect(TokenType.KEYWORD, "do")
         cond: Optional[BaseExpression] = None
-        if self.match(TokenType.KEYWORD, "while") or self.match(TokenType.KEYWORD, "until"):
+        if self.match(TokenType.KEYWORD, "while"):
             cond = self.parse_expression()
+        elif self.match(TokenType.KEYWORD, "until"):
+            raw_cond = self.parse_expression()
+            cond = UnaryOpNode(op="not", operand=raw_cond, is_postfix=False)
 
         self._consume_stmt_sep()
         body: List[ASTNode] = []
         while not self.is_at_end():
             if self.match(TokenType.KEYWORD, "loop"):
-                if self.match(TokenType.KEYWORD, "while") or self.match(TokenType.KEYWORD, "until"):
+                if self.match(TokenType.KEYWORD, "while"):
                     cond = self.parse_expression()
+                elif self.match(TokenType.KEYWORD, "until"):
+                    raw_cond = self.parse_expression()
+                    cond = UnaryOpNode(op="not", operand=raw_cond, is_postfix=False)
                 break
             stmt = self._parse_line_or_statement()
             if stmt is not None:
@@ -510,7 +574,7 @@ class BasicParser(BaseCodeParser):
         tok = self.peek()
         if tok.type == TokenType.KEYWORD and tok.value.lower() == "not":
             self.consume()
-            operand = self._parse_unary()
+            operand = self.parse_expression(min_prec=5)
             return self._span(UnaryOpNode(op="not", operand=operand, is_postfix=False), tok)  # type: ignore
         return super()._parse_unary()
 

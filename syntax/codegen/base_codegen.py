@@ -3,6 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Set
 
+from syntax.ast.api_registry import ApiRegistry, callee_to_dotted_name
+from syntax.ast.api_schema import EmitResult
 from syntax.ast.nodes import (
     AccessNode,
     ASTNode,
@@ -20,7 +22,6 @@ from syntax.ast.nodes import (
     UnaryOpNode,
     VariableNode,
 )
-from syntax.ast.normalizer import ApiRegistry, _callee_to_dotted_name
 
 CODEGEN_PRECEDENCE: Dict[str, int] = {
     "=": 1,
@@ -111,25 +112,34 @@ class BaseCodeGenerator(ABC):
         """Returns auto-injected import lines required by resolved API calls (e.g. `import math`)."""
         return "\n".join(sorted(self._required_imports))
 
-    def resolve_api_callee(self, callee: BaseExpression) -> Optional[str]:
-        """Resolves canonical `domain.method` CallNode into target language call (respecting `self.profile`)."""
-        dotted = _callee_to_dotted_name(callee)
+    def resolve_api_emit(self, node: CallNode) -> Optional[EmitResult]:
+        """Resolves canonical `domain.method` CallNode into an EmitResult (with auto-imports)."""
+        dotted = callee_to_dotted_name(node.callee)
         if not dotted or "." not in dotted:
             return None
         parts = dotted.split(".", 1)
         if len(parts) != 2:
             return None
         domain, method = parts
-        if (domain, method) not in self.api.table:
-            return None
+        is_null_safe = (
+            getattr(node.callee, "is_null_safe", False)
+            if isinstance(node.callee, AccessNode)
+            else False
+        )
+        emitted = self.api.emit_call(
+            domain=domain,
+            method=method,
+            args=list(node.arguments),
+            kwargs=dict(node.keyword_args),
+            target_lang=self.LANG_NAME,
+            profile=self.profile,
+            is_null_safe=is_null_safe,
+        )
+        if emitted is not None:
+            for imp in emitted.imports:
+                self._required_imports.add(imp)
+        return emitted
 
-        target_call = self.api.resolve_target(domain, method, self.LANG_NAME, profile=self.profile)
-        self._register_import_for_call(target_call)
-        return target_call
-
-    def _register_import_for_call(self, target_call: str) -> None:
-        """Hook for subclasses to auto-add imports like `import math` or `import numpy as np`."""
-        pass
 
     @abstractmethod
     def emit_top_level(self, node: ASTNode) -> None:
@@ -160,7 +170,8 @@ class BaseCodeGenerator(ABC):
 
         if isinstance(expr, AccessNode):
             obj_str = self.render_expr(expr.object, parent_prec=15)
-            return f"{obj_str}.{expr.property}"
+            return f"{obj_str}{expr.sep}{expr.property}"
+
 
         if isinstance(expr, SubscriptNode):
             obj_str = self.render_expr(expr.object, parent_prec=15)
@@ -188,7 +199,6 @@ class BaseCodeGenerator(ABC):
             return self.NULL_LITERAL
         if node.raw_type in ("string", "char"):
             val = str(node.value)
-            # Strip existing quotes if lexer stored raw literal, then re-quote safely
             if len(val) >= 2 and ((val[0] == val[-1] == '"') or (val[0] == val[-1] == "'")):
                 inner = val[1:-1]
             else:
@@ -221,9 +231,11 @@ class BaseCodeGenerator(ABC):
         return op
 
     def render_call(self, node: CallNode) -> str:
-        api_target = self.resolve_api_callee(node.callee)
-        callee_str = api_target if api_target is not None else self.render_expr(node.callee, parent_prec=15)
+        emitted = self.resolve_api_emit(node)
+        if emitted is not None:
+            return emitted.render(self.render_expr)
 
+        callee_str = self.render_expr(node.callee, parent_prec=15)
         args_parts = [self.render_expr(a) for a in node.arguments]
         for k, v in node.keyword_args.items():
             args_parts.append(self.render_kwarg(k, v))

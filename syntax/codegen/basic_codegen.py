@@ -11,6 +11,7 @@ from syntax.ast.nodes import (
     StatementType,
     TypeNode,
     VariableNode,
+    CallNode
 )
 from syntax.codegen.base_codegen import BaseCodeGenerator
 
@@ -142,15 +143,23 @@ class BasicCodeGenerator(BaseCodeGenerator):
             if stmt.value is not None:
                 self.emit(self.render_expr(stmt.value))
             return
+        
         if st == StatementType.ASSIGN:
+            if isinstance(stmt.value, CallNode):
+                emitted = self.resolve_api_emit(stmt.value)
+                if emitted is not None and emitted.is_statement:
+                    self.emit(f"{emitted.render(self.render_expr, target=stmt.target)}{emitted.terminator}")
+                    return
             target = self.render_expr(stmt.target) if isinstance(stmt.target, BaseExpression) else str(stmt.target)
             val = self.render_expr(stmt.value)
+
             if stmt.operator in ("+=", "-=", "*=", "/="):
                 op = stmt.operator[0]
                 self.emit(f"{target} = {target} {op} {val}")
             else:
                 self.emit(f"{target} = {val}")
             return
+        
         if st == StatementType.VAR_DECL:
             if stmt.inits:
                 for sub in stmt.inits:

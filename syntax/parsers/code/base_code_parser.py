@@ -229,7 +229,7 @@ class BaseCodeParser:
         """Main entry point. Always returns a ModuleNode."""
         body: List[ASTNode] = []
 
-        while not self.is_at_end():
+        while not self.is_at_end() or getattr(self, "_pending_nodes", None) or getattr(self, "_pending_items", None):
             if self.match(TokenType.NEWLINE) or self.match(TokenType.SYMBOL, ";"):
                 continue
             before_pos = self.pos
@@ -278,7 +278,7 @@ class BaseCodeParser:
             args: List[BaseExpression] = []
             kwargs: Dict[str, BaseExpression] = {}
             if self.match(TokenType.SYMBOL, "("):
-                args, kwargs = self._parse_call_arguments()
+                args, kwargs = self._parse_call_arguments(kw_sep=("=", ":"))
                 self.expect(TokenType.SYMBOL, ")")
 
             ann = AnnotationNode(name=name, arguments=args, keyword_args=kwargs)
@@ -289,13 +289,16 @@ class BaseCodeParser:
         return annotations
 
 
-    def _parse_call_arguments(self) -> tuple[List[BaseExpression], Dict[str, BaseExpression]]:
+    def _parse_call_arguments(
+        self, kw_sep: Optional[tuple[str, ...]] = None
+    ) -> tuple[List[BaseExpression], Dict[str, BaseExpression]]:
         """Parses comma-separated positional and keyword arguments inside '(...)'."""
+        seps = self.KEYWORD_ARG_SEP if kw_sep is None else kw_sep
         args: List[BaseExpression] = []
         kwargs: Dict[str, BaseExpression] = {}
         if not self.check(TokenType.SYMBOL, ")"):
             while True:
-                if self.check(TokenType.IDENTIFIER) and self.peek(1).value in self.KEYWORD_ARG_SEP:
+                if self.check(TokenType.IDENTIFIER) and self.peek(1).value in seps:
                     kw_name = self.consume().value
                     self.consume()  # '=' or ':'
                     kwargs[kw_name] = self.parse_expression()
@@ -319,7 +322,7 @@ class BaseCodeParser:
         while True:
             tok = self.peek()
             # Ternary operator: cond ? true_expr : false_expr
-            if min_prec <= 1 and tok.type == TokenType.SYMBOL and tok.value == "?":
+            if min_prec <= 1 and tok.type == TokenType.SYMBOL and tok.value == "?" and self.peek(1).value != ":":
                 self.consume()
                 true_expr = self.parse_expression()
                 self.expect(TokenType.SYMBOL, ":")
@@ -387,6 +390,7 @@ class BaseCodeParser:
                     object=expr,
                     property=prop_tok.value,
                     is_null_safe=(op_tok.value == "?."),
+                    sep=op_tok.value,
                 )
                 acc.line_number, acc.col_offset = expr.line_number, expr.col_offset
                 acc.pos, acc.pos_after = expr.pos, prop_tok.end

@@ -17,10 +17,11 @@ from syntax.ast.nodes import (
     StatementNode,
     StatementType,
     TypeNode,
-    VariableNode,TupleNode
+    VariableNode,TupleNode, TernaryOpNode
 )
 from syntax.lexer.base_lexer import Token, TokenType
 from syntax.parsers.code.base_code_parser import BaseCodeParser, ParseError, Scope
+
 
 PYTHON_PRIMITIVES = {"int", "float", "str", "bool", "bytes", "None", "Any", "object"}
 
@@ -166,6 +167,7 @@ class PythonParser(BaseCodeParser):
         self.expect(TokenType.KEYWORD, "import")
 
         items: List[str] = []
+        single_alias: Optional[str] = None
         if self.match(TokenType.SYMBOL, "*"):
             items.append("*")
         else:
@@ -173,14 +175,17 @@ class PythonParser(BaseCodeParser):
                 item_name = self.expect(TokenType.IDENTIFIER).value
                 if self.match(TokenType.KEYWORD, "as"):
                     as_name = self.expect(TokenType.IDENTIFIER).value
-                    items.append(f"{item_name} as {as_name}")
+                    items.append(item_name)
+                    if len(items) == 1:
+                        single_alias = as_name
                 else:
                     items.append(item_name)
                 if not self.match(TokenType.SYMBOL, ","):
                     break
         self.match(TokenType.NEWLINE)
-        node = ImportNode(module=mod_name, items=items, is_local=is_local)
+        node = ImportNode(module=mod_name, items=items, alias=single_alias, is_local=is_local)
         return self._span(node, start_tok)  # type: ignore
+
 
     def _parse_dotted_name(self) -> str:
         parts = [self.expect(TokenType.IDENTIFIER).value]
@@ -523,3 +528,61 @@ class PythonParser(BaseCodeParser):
                 if self.current_scope == Scope.MODULE:
                     return
             self.consume()
+
+    def _parse_primary(self) -> BaseExpression:
+        # Поддержка Python `lambda a, b=1, *args, **kwargs: expr`
+        tok = self.peek()
+        if tok.type in (TokenType.KEYWORD, TokenType.IDENTIFIER) and tok.value == "lambda":
+            start_tok = self.consume()
+            params: List[VariableNode] = []
+            if not self.check(TokenType.SYMBOL, ":"):
+                while True:
+                    p_tok = self.peek()
+                    is_kwarg = bool(self.match(TokenType.SYMBOL, "**"))
+                    is_vararg = False if is_kwarg else bool(self.match(TokenType.SYMBOL, "*"))
+                    name_tok = self.expect(TokenType.IDENTIFIER)
+                    default_val: Optional[BaseExpression] = None
+                    if self.match(TokenType.SYMBOL, "="):
+                        default_val = self.parse_expression()
+                    p_node = VariableNode(
+                        name=name_tok.value,
+                        initial_value=default_val,
+                        is_vararg=is_vararg,
+                        is_kwarg=is_kwarg,
+                    )
+                    self._span(p_node, p_tok)
+                    params.append(p_node)
+                    if not self.match(TokenType.SYMBOL, ","):
+                        break
+                    if self.check(TokenType.SYMBOL, ":"):
+                        break
+            colon_tok = self.expect(TokenType.SYMBOL, ":")
+            body_expr = self.parse_expression()
+            ret_stmt = StatementNode(type=StatementType.RETURN, value=body_expr)
+            self._span(ret_stmt, colon_tok)
+            fn_node = MethodNode(
+                name="lambda",
+                parameters=params,
+                body=[ret_stmt],
+                is_global=False,
+            )
+            return self._span(fn_node, start_tok)  # type: ignore
+
+        return super()._parse_primary()
+
+
+
+
+
+    def parse_expression(self, min_prec: int = 1) -> BaseExpression:
+        expr = super().parse_expression(min_prec=min_prec)
+        # Python postfix conditional expression: `true_expr if cond else false_expr`
+        if min_prec <= 1 and self.match(TokenType.KEYWORD, "if"):
+            cond = self.parse_expression(min_prec=1)
+            self.expect(TokenType.KEYWORD, "else")
+            false_expr = self.parse_expression(min_prec=1)
+            node = TernaryOpNode(condition=cond, true_expr=expr, false_expr=false_expr)
+            node.line_number, node.col_offset = expr.line_number, expr.col_offset
+            node.pos, node.pos_after = expr.pos, false_expr.pos_after
+            return node
+        return expr

@@ -85,7 +85,7 @@ class KotlinCodeGenerator(BraceCodeGenerator):
             self.emit(f"val ({names}) = {v_str}")
             return
         if isinstance(stmt.target, VariableNode):
-            kw = "var" if stmt.target.is_mutable else "val"
+            kw = "var" if (stmt.target.is_mutable and stmt.value is not None) else "val"
             t_str = f": {self.render_type(stmt.target.type_hint)}" if stmt.target.type_hint else ""
             v_str = f" = {self.render_expr(stmt.value)}" if stmt.value is not None else ""
             self.emit(f"{kw} {stmt.target.name}{t_str}{v_str}")

@@ -262,7 +262,7 @@ class AccessNode(BaseExpression):
     object: BaseExpression
     property: str
     is_null_safe: bool = False           # Safe call/access operator (?.) in Kotlin/Swift/JS
-
+    sep: str = "."
 
 @dataclass(kw_only=True)
 class SubscriptNode(BaseExpression):

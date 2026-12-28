@@ -15,6 +15,7 @@ from syntax.ast.nodes import (
     StatementType,
     TupleNode,
     TypeNode,
+    CallNode,
     VariableNode,
 )
 from syntax.codegen.base_codegen import BaseCodeGenerator
@@ -126,11 +127,20 @@ class BraceCodeGenerator(BaseCodeGenerator):
             if stmt.value is not None:
                 self.emit(f"{self.render_expr(stmt.value)}{self.SEMI}")
             return
+        
         if st == StatementType.ASSIGN:
+            if isinstance(stmt.value, CallNode):
+                emitted = self.resolve_api_emit(stmt.value)
+                if emitted is not None and emitted.is_statement:
+                    term = emitted.terminator or self.SEMI
+                    self.emit(f"{emitted.render(self.render_expr, target=stmt.target)}{term}")
+                    return
             target_str = self._render_target(stmt.target)
             val_str = self.render_expr(stmt.value)
             self.emit(f"{target_str} {stmt.operator} {val_str}{self.SEMI}")
             return
+
+
         if st == StatementType.VAR_DECL:
             self._emit_var_decl(stmt)
             return

@@ -14,15 +14,16 @@ from syntax.ast.nodes import (
     RangeNode,
     StatementNode,
     StatementType,
-    TypeNode,
-    VariableNode,TupleNode 
+    TypeNode, CallNode, TernaryOpNode,
+    VariableNode,TupleNode, LiteralNode,BinaryOpNode , ListNode, DictNode
 )
 from syntax.lexer.base_lexer import Token, TokenType
-from syntax.parsers.code.base_code_parser import DeclPrefix, ParseError, Scope
+from syntax.parsers.code.base_code_parser import DEFAULT_PRECEDENCE, DeclPrefix, ParseError, Scope
 from syntax.parsers.code.brace_code_parser import BraceCodeParser
 
 class KotlinParser(BraceCodeParser):
     """Parser for Kotlin source files producing canonical Igrodelika UAST."""
+    PRECEDENCE = {**DEFAULT_PRECEDENCE, "to": 6}
 
     def parse_top_level(self) -> Optional[ASTNode]:
         return self.parse_block_item()
@@ -42,8 +43,14 @@ class KotlinParser(BraceCodeParser):
         if tok.type == TokenType.IDENTIFIER and tok.value == "companion" and self.peek(1).value == "object":
             return self._parse_companion_object(prefix)
 
+        if (
+            tok.type in (TokenType.KEYWORD, TokenType.IDENTIFIER)
+            and tok.value == "constructor"
+            and self.current_scope == Scope.CLASS
+        ):
+            return self._parse_secondary_constructor(prefix)
 
-        # 3. Declarations: class, interface, object, enum class, fun, val, var, constructor, init
+        # 3. Declarations: class, interface, object, enum class, fun, val, var, init
         if tok.type == TokenType.KEYWORD:
             if tok.value == "enum" and self.peek(1).value == "class":
                 return self._parse_enum(prefix)
@@ -53,8 +60,6 @@ class KotlinParser(BraceCodeParser):
                 return self._parse_function(prefix)
             if tok.value in ("val", "var"):
                 return self._parse_val_or_var(prefix)
-            if tok.value == "constructor" and self.current_scope == Scope.CLASS:
-                return self._parse_secondary_constructor(prefix)
 
         if (
             tok.type == TokenType.IDENTIFIER
@@ -75,6 +80,8 @@ class KotlinParser(BraceCodeParser):
 
         # 5. Assignment or standalone expression
         return self._parse_assign_or_expr()
+
+
 
     # =====================================================================
     # PACKAGE & IMPORTS
@@ -203,7 +210,13 @@ class KotlinParser(BraceCodeParser):
             body.append(ctor)
 
         if self.check(TokenType.SYMBOL, "{"):
-            raw_body = self.parse_brace_block(Scope.CLASS)
+            prev_class = getattr(self, "_current_class_name", "")
+            self._current_class_name = name
+            try:
+                raw_body = self.parse_brace_block(Scope.CLASS)
+            finally:
+                self._current_class_name = prev_class
+
             # Flatten `companion object` members into class static members
             for item in raw_body:
                 if isinstance(item, ClassNode) and "companion" in item.specifiers:
@@ -363,7 +376,7 @@ class KotlinParser(BraceCodeParser):
         return self._span(node, prefix.start_token or start_tok)  # type: ignore
 
     def _parse_secondary_constructor(self, prefix: DeclPrefix) -> MethodNode:
-        start_tok = self.expect(TokenType.KEYWORD, "constructor")
+        start_tok = self.consume()  # 'constructor' (KEYWORD or IDENTIFIER)
         self.expect(TokenType.SYMBOL, "(")
         params: List[VariableNode] = []
         if not self.check(TokenType.SYMBOL, ")"):
@@ -489,17 +502,34 @@ class KotlinParser(BraceCodeParser):
     # KOTLIN EXPRESSIONS (RANGES '..' & ELVIS '?:')
     # =====================================================================
 
-    def _parse_postfix(self) -> BaseExpression:
-        expr = super()._parse_postfix()
+    def parse_expression(self, min_prec: int = 1) -> BaseExpression:
+        expr = super().parse_expression(min_prec=min_prec)
 
-        # Range operator: `1..10`
-        if self.check(TokenType.SYMBOL, ".."):
-            op_tok = self.consume()
-            right = super()._parse_postfix()
-            r_node = RangeNode(left=expr, right=right, operator=op_tok.value)
-            r_node.line_number, r_node.col_offset = expr.line_number, expr.col_offset
-            r_node.pos, r_node.pos_after = expr.pos, right.pos_after
-            return r_node
+        # Elvis operator: `a ?: b` (either single '?:' symbol or '?' followed by ':')
+        if min_prec <= 1:
+            if self.match(TokenType.SYMBOL, "?:"):
+                right = self.parse_expression(min_prec=1)
+                node = BinaryOpNode(left=expr, op="?:", right=right)
+                node.line_number, node.col_offset = expr.line_number, expr.col_offset
+                node.pos, node.pos_after = expr.pos, right.pos_after
+                return node
+            if self.check(TokenType.SYMBOL, "?") and self.peek(1).value == ":":
+                self.consume()
+                self.consume()
+                right = self.parse_expression(min_prec=1)
+                node = BinaryOpNode(left=expr, op="?:", right=right)
+                node.line_number, node.col_offset = expr.line_number, expr.col_offset
+                node.pos, node.pos_after = expr.pos, right.pos_after
+                return node
+
+        # Kotlin infix pair operator: `"a" to 1`
+        if min_prec <= 6 and self.check(TokenType.IDENTIFIER, "to"):
+            self.consume()
+            right = self.parse_expression(min_prec=7)
+            node = BinaryOpNode(left=expr, op="to", right=right)
+            node.line_number, node.col_offset = expr.line_number, expr.col_offset
+            node.pos, node.pos_after = expr.pos, right.pos_after
+            return node
 
         return expr
 
@@ -518,3 +548,62 @@ class KotlinParser(BraceCodeParser):
         self.match(TokenType.SYMBOL, ";")
         stmt = StatementNode(type=StatementType.EXPR, value=expr)
         return self._span(stmt, start_tok)
+
+
+    def _parse_postfix(self) -> BaseExpression:
+        expr = super()._parse_postfix()
+
+        # Range operator: `1..10`
+        if self.check(TokenType.SYMBOL, ".."):
+            op_tok = self.consume()
+            right = super()._parse_postfix()
+            r_node = RangeNode(left=expr, right=right, operator=op_tok.value)
+            r_node.line_number, r_node.col_offset = expr.line_number, expr.col_offset
+            r_node.pos, r_node.pos_after = expr.pos, right.pos_after
+            return r_node
+
+        return expr
+
+    def _parse_primary(self) -> BaseExpression:
+        # Kotlin `if (cond) trueExpr else falseExpr` used as an expression
+        if self.check(TokenType.KEYWORD, "if"):
+            start_tok = self.consume()
+            self.expect(TokenType.SYMBOL, "(")
+            cond = self.parse_expression()
+            self.expect(TokenType.SYMBOL, ")")
+            if self.check(TokenType.SYMBOL, "{"):
+                true_body = self.parse_brace_block(Scope.BLOCK)
+                true_expr: BaseExpression = (
+                    true_body[-1].value
+                    if true_body and isinstance(true_body[-1], StatementNode) and true_body[-1].value is not None
+                    else LiteralNode(value=None, raw_type="null")
+                )
+            else:
+                true_expr = self.parse_expression()
+            self.expect(TokenType.KEYWORD, "else")
+            if self.check(TokenType.SYMBOL, "{"):
+                false_body = self.parse_brace_block(Scope.BLOCK)
+                false_expr: BaseExpression = (
+                    false_body[-1].value
+                    if false_body and isinstance(false_body[-1], StatementNode) and false_body[-1].value is not None
+                    else LiteralNode(value=None, raw_type="null")
+                )
+            else:
+                false_expr = self.parse_expression()
+            tern = TernaryOpNode(condition=cond, true_expr=true_expr, false_expr=false_expr)
+            return self._span(tern, start_tok)  # type: ignore
+
+        # Kotlin lambda literal `{ x: Int -> x + 1 }`
+        if self.check(TokenType.SYMBOL, "{"):
+            start_tok = self.consume()
+            depth = 1
+            while not self.is_at_end() and depth > 0:
+                t = self.consume()
+                if t.type == TokenType.SYMBOL and t.value == "{":
+                    depth += 1
+                elif t.type == TokenType.SYMBOL and t.value == "}":
+                    depth -= 1
+            call = CallNode(callee=VariableNode(name="lambda"), arguments=[])
+            return self._span(call, start_tok)  # type: ignore
+
+        return super()._parse_primary()

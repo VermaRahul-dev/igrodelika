@@ -11,6 +11,7 @@ from syntax.ast.nodes import (
     TupleNode,
     TypeNode,
     VariableNode,
+    ClassNode
 )
 from syntax.codegen.brace_codegen import BraceCodeGenerator
 
@@ -76,7 +77,7 @@ class SwiftCodeGenerator(BraceCodeGenerator):
     def _render_param(self, p: VariableNode) -> str:
         t_str = f": {self.render_type(p.type_hint) or 'Any'}"
         d_str = f" = {self.render_expr(p.initial_value)}" if p.initial_value else ""
-        return f"_ {p.name}{t_str}{d_str}"
+        return f"{p.name}{t_str}{d_str}"
 
     def _emit_var_decl(self, stmt: StatementNode) -> None:
         if stmt.inits:
@@ -90,7 +91,7 @@ class SwiftCodeGenerator(BraceCodeGenerator):
             self.emit(f"let ({names}) = {v_str}")
             return
         if isinstance(stmt.target, VariableNode):
-            kw = "var" if stmt.target.is_mutable else "let"
+            kw = "var" if (stmt.target.is_mutable and stmt.value is not None) else "let"
             t_str = f": {self.render_type(stmt.target.type_hint)}" if stmt.target.type_hint else ""
             v_str = f" = {self.render_expr(stmt.value)}" if stmt.value is not None else ""
             self.emit(f"{kw} {stmt.target.name}{t_str}{v_str}")
@@ -101,3 +102,24 @@ class SwiftCodeGenerator(BraceCodeGenerator):
         self.emit(f"for {target_str} in {col_str} {{")
         self._emit_block_body(stmt.body)
         self.emit("}")
+
+    def _emit_class(self, node: ClassNode) -> None:
+        if node.is_interface:
+            kw = "protocol"
+        elif node.is_value_type:
+            kw = "struct"
+        else:
+            kw = "class"
+        bases = f": {', '.join(self.render_type(b) for b in node.base_types)}" if node.base_types else ""
+        self.emit(f"{kw} {node.name}{bases} {{")
+        self.indent()
+        for item in node.body:
+            if isinstance(item, PropertyNode):
+                self._emit_property(item)
+            elif isinstance(item, MethodNode):
+                self._emit_method(item, in_class=True)
+            elif isinstance(item, ClassNode):
+                self._emit_class(item)
+        self.dedent()
+        self.emit("}")
+        self.emit()
