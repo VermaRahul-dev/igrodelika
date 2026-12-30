@@ -6,12 +6,11 @@ from kivy.properties import (
     BooleanProperty, ListProperty, NumericProperty, ObjectProperty, OptionProperty,
 )
 
-from game_kit.worlds.tile.map.tile_map import TileMap
 from backend.kivy.kivy_graphic2d import KivyGraphic2D
+from game_kit.worlds.tile.map.tile_map import TileMap
 from graphic_kit.g2d.renderers.render_utils import compute_visible_cell_rect
 from graphic_kit.g2d.renderers.tilemap_renderer import TileMapRenderer
 from ui_kit.game.tilemap.base_map_view import BaseMapView
-
 
 class TileMapView(BaseMapView):
     """Single-widget 2D tile map viewport delegating rendering to TileMapRenderer."""
@@ -83,10 +82,6 @@ class TileMapView(BaseMapView):
         r.fog_unexplored_color = tuple(self.fog_unexplored_color)  # type: ignore[assignment]
         r.fog_explored_color = tuple(self.fog_explored_color)  # type: ignore[assignment]
 
-    # ------------------------------------------------------------------ #
-    #  Dirty flags
-    # ------------------------------------------------------------------ #
-
     def request_redraw(self) -> None:
         self._renderer.invalidate_all()
         self._dirty_render = True
@@ -154,23 +149,19 @@ class TileMapView(BaseMapView):
         ):
             self.request_redraw()
 
-    # ------------------------------------------------------------------ #
-    #  Map / viewport changes
-    # ------------------------------------------------------------------ #
-
     @property
     def active_map(self) -> TileMap | None:
-        if self.world is not None and getattr(self.world, 'maps', None):
-            return self.world.map
+        if self.world is not None and self.world.active_map is not None:
+            return self.world.active_map
         return self.tile_map
 
     def _on_world_changed(self, *_args: Any) -> None:
         from game_kit.world.protocols import WorldEvent
 
-        if self._subscribed_world is not None and hasattr(self._subscribed_world, 'off'):
+        if self._subscribed_world is not None:
             self._subscribed_world.off(WorldEvent, self._on_world_event)
 
-        if self.world is not None and hasattr(self.world, 'on'):
+        if self.world is not None:
             self.world.on(WorldEvent, self._on_world_event)
             self._subscribed_world = self.world
         else:
@@ -185,17 +176,13 @@ class TileMapView(BaseMapView):
             EntityDespawnedEvent,
             EntitySpawnedEvent,
             FogUpdatedEvent,
+            MapChangedEvent,
             SelectionChangedEvent,
             TileChangedEvent,
         )
-        from game_kit.worlds.tile.tile_world import MapChangedEvent
 
         if isinstance(ev, EntitySpawnedEvent):
             self.request_entities_redraw()
-            if self.world is not None:
-                ent = self.world.entities.get(ev.entity_id)
-                if ent is not None:
-                    self._play_entity_sound(ent)
         elif isinstance(ev, EntityDespawnedEvent):
             self._renderer.entity_renderer.remove(ev.entity_id)
             self.request_entities_redraw()
@@ -210,6 +197,7 @@ class TileMapView(BaseMapView):
             self.request_terrain_redraw()
         elif isinstance(ev, MapChangedEvent):
             self._on_map_geometry_changed()
+
     def _on_map_geometry_changed(self, *_args: Any) -> None:
         self._sync_renderer_config()
         self._renderer.reset_caches()
@@ -223,14 +211,10 @@ class TileMapView(BaseMapView):
 
     def _on_viewer_team_changed(self, *_args: Any) -> None:
         self._renderer.viewer_team = self.viewer_team
-        if self.world is not None and hasattr(self.world, '_update_team_fog'):
-            self.world._update_team_fog()
+        if self.world is not None:
+            self.world.fog.update(self.world)
         self._renderer.reset_caches()
         self.request_redraw()
-
-    # ------------------------------------------------------------------ #
-    #  Style API
-    # ------------------------------------------------------------------ #
 
     def set_layer_styles(
         self,
@@ -247,10 +231,6 @@ class TileMapView(BaseMapView):
     def set_hazard_colors(self, colors: dict[int, tuple[float, float, float]]) -> None:
         self._renderer.set_hazard_colors(colors)
         self._dirty_render = True
-
-    # ------------------------------------------------------------------ #
-    #  Coordinate transforms
-    # ------------------------------------------------------------------ #
 
     def _step_px(self) -> float:
         return self._renderer.step_px()
@@ -311,10 +291,6 @@ class TileMapView(BaseMapView):
         self.camera_x = min_wx - (self.width / self.zoom - map_w) * 0.5
         self.camera_y = min_wy - (self.height / self.zoom - map_h) * 0.5
 
-    # ------------------------------------------------------------------ #
-    #  Animation stepping & Render delegation
-    # ------------------------------------------------------------------ #
-
     def step_visual_animations(self, dt: float) -> None:
         changed = self._renderer.step_animations(
             dt,
@@ -355,38 +331,3 @@ class TileMapView(BaseMapView):
             bounds,
             viewport_size=(float(self.width or 1.0), float(self.height or 1.0)),
         )
-
-    # ------------------------------------------------------------------ #
-    #  Sound playback
-    # ------------------------------------------------------------------ #
-
-    def _play_entity_sound(self, entity: Any, state: str | None = None) -> None:
-        sounds = entity.sounds
-        if not sounds:
-            return
-
-        st = (state or entity.state).lower()
-        snd_spec = sounds.get(st)
-        if snd_spec is None:
-            snd_spec = sounds.get('default')
-        if not snd_spec:
-            return
-
-        if isinstance(snd_spec, dict):
-            snd_name = str(snd_spec.get('sound') or snd_spec.get('name') or '').strip()
-            loop = bool(snd_spec.get('loop', False))
-            volume = snd_spec.get('volume')
-        else:
-            snd_name = str(snd_spec).strip()
-            loop = False
-            volume = None
-
-        if not snd_name:
-            return
-
-        from asset_kit.manager.asset_manager import AssetManager
-
-        pool = AssetManager.default().load_sound_pool(snd_name, channels=4)
-        if pool is not None:
-            vol = float(volume) if volume is not None else None
-            pool.play(volume=vol, loop=loop)

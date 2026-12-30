@@ -21,7 +21,7 @@ from ..bundles.loader import BundleLoader
 from ..io.media_asset_io import MediaAssetIO
 from ..localization import LocalizationStore
 from ..screen_metrics import ScreenMetrics
-from ..stores import AudioStore, Scene3DStore, TextureStore, UIStyleStore, WorldAssetStore
+from ..stores import AudioStore, Scene3DStore, ScriptStore, TextureStore, UIStyleStore, WorldAssetStore
 
 ReloadHandler = Callable[[AssetEntry[Any], Path, CacheScope], None]
 
@@ -123,7 +123,6 @@ class AssetManager:
         self.cache = cache or AssetCache()
         self._reload_handlers: dict[str, ReloadHandler] = {}
 
-        self.bundles = BundleLoader(io=self.io, media=self.media, cache=self.cache)
         self.textures = TextureStore(
             self.media,
             self.io,
@@ -165,6 +164,9 @@ class AssetManager:
         LocalizationStore.shared = self.l10n
         self.l10n.load('ui_builtin')
         self.l10n.subscribe(self._on_context_changed)
+
+        self.scripts = ScriptStore(self.io, self.cache)
+        self.bundles = BundleLoader(io=self.io, media=self.media, cache=self.cache, scripts=self.scripts)
 
         if AssetManager.shared is None:
             AssetManager.shared = self
@@ -513,6 +515,24 @@ class AssetManager:
         self.bundles.clear_manifest_history()
         return self.cache.clear_all()
 
+    # ------------------------------------------------------------------ #
+    #  Lifecycle & Eviction
+    # ------------------------------------------------------------------ #
+
+    def load_ai(
+        self,
+        target: str | Path,
+        *,
+        scope: CacheScope = CacheScope.LOCAL,
+        force: bool = False,
+    ) -> Any:
+        """Load and compile an AI script from `assets/ai/` into `AssetCache`."""
+        return self.scripts.load(target, scope=scope, force=force)
+
+    def get_ai(self, name: str) -> Any | None:
+        """Return an already cached compiled AI blueprint by name, or `None`."""
+        entry = self.cache.get('ai', name)
+        return entry.value if entry is not None else None
 
 __all__ = [
     'AssetManager',

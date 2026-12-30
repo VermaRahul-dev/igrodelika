@@ -91,6 +91,7 @@ class SkyFactory(BaseModelFactory):
         entry: dict,
         *,
         texture: Texture | None = None,
+        shader: object | None = None,
         color: RGBA = (0.53, 0.76, 0.94, 1.0),
         **kwargs,
     ) -> tuple[Model | None, list[AABB3D]]:
@@ -102,6 +103,7 @@ class SkyFactory(BaseModelFactory):
             segments=int(entry.get('segments', 24)),
             below_horizon=float(entry.get('below_horizon', 0.06)),
             texture=texture,
+            shader=shader,
             color=sky_col,
         )
         return model, []

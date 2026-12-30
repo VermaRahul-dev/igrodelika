@@ -10,6 +10,7 @@ from io_kit.io_backend import IOBackend
 from ..asset_cache import AssetCache, CacheScope
 from ..asset_entry import AssetEntry, AssetOrigin
 from ..io.media_asset_io import MediaAssetIO
+from ..stores.script_store import ScriptStore
 from .context import BundleContext, BundleSectionHandler
 from .handlers import (
     AnimationSectionHandler,
@@ -56,6 +57,7 @@ class BundleLoader:
         'object_types': AssetOrigin.FILE,
         'worlds': AssetOrigin.FILE,
         'shaders': AssetOrigin.FILE,
+        'ai': AssetOrigin.FILE,
     }
 
     def __init__(
@@ -63,11 +65,13 @@ class BundleLoader:
         io: IOBackend,
         media: MediaAssetIO | None = None,
         cache: AssetCache | None = None,
+        scripts: ScriptStore | None = None,
         handlers: list[BundleSectionHandler] | None = None,
     ) -> None:
         self.io = io
         self.media = media
         self.cache = cache
+        self.scripts = scripts
         self._handlers: list[BundleSectionHandler] = []
         self._loaded_manifests: dict[str, tuple[dict[str, Any], Path]] = {}
 
@@ -126,6 +130,7 @@ class BundleLoader:
         ctx = BundleContext(
             io=self.io,
             media=self.media,
+            scripts=self.scripts,
             default_name=default_name,
             scope=scope,
             force=force,
@@ -185,7 +190,6 @@ class BundleLoader:
                 if isinstance(side_data, dict):
                     parsed.setdefault(target_kind, {}).update(side_data)
 
-        # Extract side-effect animations emitted inside tilesets
         tileset_bucket = parsed.get('tilesets')
         if isinstance(tileset_bucket, dict):
             for ts_val in tileset_bucket.values():

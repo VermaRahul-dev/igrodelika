@@ -1,5 +1,3 @@
-"""Configurable 3D input controller supporting spectator, character, combat/aim, grab-carry, and camera-view presets."""
-
 from __future__ import annotations
 
 import math
@@ -70,18 +68,8 @@ CONTROL_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-
 class Player3DInputController:
-    """
-    Translates `InputState` into 3D character movement (walk / sprint / crouch),
-    free mouse-look in first-person & spectator modes (relative delta based),
-    drag-look in third-person / orbit modes, object grabbing (`use`),
-    combat/aim zoom, inventory slot selection, and camera observation modes.
-
-    This class is the SINGLE SOURCE OF TRUTH for camera rotation (`cam.rotate`).
-    Callers must push relative mouse deltas via `feed_mouse_delta(dx, dy)` when
-    the cursor is captured / in SDL relative mode.
-    """
+    """Translates `InputState` into 3D character movement, camera look, object grab, and door interaction."""
 
     def __init__(
         self,
@@ -140,11 +128,8 @@ class Player3DInputController:
         self.active_slot: int = 0
         self.watch_targets: list[Any] = []
 
-        # Drag-look state (third_person / orbit)
         self._look_ptr_id: int | None = None
         self._last_look_pos: tuple[float, float] | None = None
-
-        # Relative free-look accumulator (fed from Scene3dView / any other host)
         self._pending_dx: float = 0.0
         self._pending_dy: float = 0.0
 
@@ -162,17 +147,7 @@ class Player3DInputController:
             else:
                 self.bindings[str(action)] = tuple(str(k).lower() for k in keys)
 
-    # ------------------------------------------------------------------ #
-    #  Relative mouse delta input (free-look)
-    # ------------------------------------------------------------------ #
-
     def feed_mouse_delta(self, dx: float, dy: float) -> None:
-        """Push a relative mouse delta (in pixels) accumulated since the last frame.
-
-        Hosts (Kivy, SDL, custom engines) should call this when the cursor is
-        captured / in relative mode. The controller applies it exactly once
-        inside `update()`.
-        """
         self._pending_dx += float(dx)
         self._pending_dy += float(dy)
 
@@ -186,19 +161,42 @@ class Player3DInputController:
         self._pending_dx = 0.0
         self._pending_dy = 0.0
 
-    # ------------------------------------------------------------------ #
-    #  Action helpers
-    # ------------------------------------------------------------------ #
-
     def is_action_down(self, state: InputState, action: str) -> bool:
         return any(state.is_key_down(k) for k in self.bindings.get(action, ()))
 
     def is_action_just_pressed(self, state: InputState, action: str) -> bool:
         return any(state.is_key_just_pressed(k) for k in self.bindings.get(action, ()))
 
-    # ------------------------------------------------------------------ #
-    #  Half-Life Style Object Grabbing & Throwing
-    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _watch(world: Any, target: Any, *, mode: str | None = None) -> None:
+        cam = getattr(world, 'active_camera', None)
+        if cam is None:
+            return
+        if target is None:
+            cam.attach(None, mode='free', align_yaw=False)
+        else:
+            cam.attach(target, mode=mode, align_yaw=True)
+
+    @staticmethod
+    def _toggle_nearest_door(world: Any, actor: Any, max_distance: float) -> Any:
+        from game_kit.go.components.door import DoorComponent
+
+        ax, ay, az = actor.transform.position
+        best_pair: tuple[Any, DoorComponent] | None = None
+        best_d2 = max_distance * max_distance
+        for ent in world.entities:
+            if ent.destroyed or not isinstance(ent.modifiers, DoorComponent):
+                continue
+            door = ent.modifiers
+            dx, dy, dz = door.anchor_pos
+            d2 = (dx - ax) ** 2 + (dz - az) ** 2
+            if best_d2 >= d2 and door.door_height >= abs(dy - ay):
+                best_d2 = d2
+                best_pair = (ent, door)
+        if best_pair is not None:
+            best_pair[1].toggle()
+            return best_pair[0]
+        return None
 
     def try_grab_or_use(self, world: Any, actor: Any, cam: Any) -> bool:
         """Interact with nearest door or grab/release a physical prop in front of the camera."""
@@ -206,36 +204,43 @@ class Player3DInputController:
             self.release_held_entity(throw=False)
             return True
 
-        if actor is not None and hasattr(world, 'toggle_nearest_door'):
-            door = world.toggle_nearest_door(actor, max_distance=self.grab_distance)
+        if actor is not None:
+            door = self._toggle_nearest_door(world, actor, max_distance=self.grab_distance)
             if door is not None:
                 return True
 
-        if cam is None or not hasattr(world, 'raycast'):
+        col_sys = getattr(world, 'collision', None)
+        ray_fn = getattr(col_sys, 'raycast', None)
+        if cam is None or not callable(ray_fn):
             return False
 
         origin = (float(cam.x), float(cam.y), float(cam.z))
         direction = cam.forward_vector
-        hit = world.raycast(origin, direction, max_distance=self.grab_distance, include_triggers=False)
+        hit = ray_fn(origin, direction, max_distance=self.grab_distance, include_triggers=False)
         if hit is None:
             return False
 
         target_ent, _dist, _norm = hit
-        if target_ent is None or target_ent is actor or getattr(target_ent, 'destroyed', False):
+        if target_ent is None or target_ent is actor or target_ent.destroyed:
             return False
+
+        phys = getattr(target_ent, 'physics', None)
+        rb = phys.rigid_body if phys is not None else None
+        info = getattr(target_ent, 'info', None)
+        tags = info.tags if info is not None else ()
+        etype = info.entity_type if info is not None else ''
 
         is_grabbable = bool(
             target_ent.props.get('grabbable', False)
             or target_ent.props.get('pushable', False)
-            or 'grabbable' in getattr(target_ent, 'tags', ())
-            or 'prop' in getattr(target_ent, 'tags', ())
-            or (getattr(target_ent, 'rigid_body', None) is not None and target_ent.entity_type == 'prop')
+            or 'grabbable' in tags
+            or 'prop' in tags
+            or (rb is not None and etype == 'prop')
         )
         if not is_grabbable:
             return False
 
         self.held_entity = target_ent
-        rb = getattr(target_ent, 'rigid_body', None)
         if rb is not None:
             self._held_had_gravity = bool(getattr(rb, 'use_gravity', True))
             if hasattr(rb, 'use_gravity'):
@@ -248,10 +253,11 @@ class Player3DInputController:
     def release_held_entity(self, *, throw: bool = False, cam: Any = None) -> None:
         ent = self.held_entity
         self.held_entity = None
-        if ent is None or getattr(ent, 'destroyed', False):
+        if ent is None or ent.destroyed:
             return
 
-        rb = getattr(ent, 'rigid_body', None)
+        phys = getattr(ent, 'physics', None)
+        rb = phys.rigid_body if phys is not None else None
         if rb is not None:
             if hasattr(rb, 'use_gravity'):
                 rb.use_gravity = self._held_had_gravity
@@ -267,7 +273,7 @@ class Player3DInputController:
         ent = self.held_entity
         if ent is None:
             return
-        if getattr(ent, 'destroyed', False) or cam is None:
+        if ent.destroyed or cam is None:
             self.held_entity = None
             return
 
@@ -276,15 +282,16 @@ class Player3DInputController:
         ty = float(cam.y) + fy * self.hold_distance - 0.15
         tz = float(cam.z) + fz * self.hold_distance
 
-        dx = tx - float(ent.x)
-        dy = ty - float(ent.y)
-        dz = tz - float(ent.z)
+        dx = tx - ent.transform.tx
+        dy = ty - ent.transform.ty
+        dz = tz - ent.transform.tz
         dist = math.sqrt(dx * dx + dy * dy + dz * dz)
         if dist > self.grab_distance * 1.6:
             self.release_held_entity(throw=False)
             return
 
-        rb = getattr(ent, 'rigid_body', None)
+        phys = getattr(ent, 'physics', None)
+        rb = phys.rigid_body if phys is not None else None
         if rb is not None:
             pull = min(18.0, 1.0 / max(dt, 1e-3))
             rb.speed_x = dx * pull
@@ -292,13 +299,9 @@ class Player3DInputController:
             rb.speed_z = dz * pull
         else:
             blend = min(1.0, 15.0 * dt)
-            ent.x += dx * blend
-            ent.y += dy * blend
-            ent.z += dz * blend
-
-    # ------------------------------------------------------------------ #
-    #  Main Per-Tick Update
-    # ------------------------------------------------------------------ #
+            ent.transform.tx += dx * blend
+            ent.transform.ty += dy * blend
+            ent.transform.tz += dz * blend
 
     def update(
         self,
@@ -309,7 +312,6 @@ class Player3DInputController:
         *,
         in_focus: bool = True,
     ) -> None:
-        """Process input for active camera & target actor according to current control preset."""
         if world is None:
             self._clear_pending_delta()
             return
@@ -326,7 +328,6 @@ class Player3DInputController:
             self._update_held_entity(dt, cam)
             return
 
-        # 1. Camera rotation — SINGLE SOURCE OF TRUTH
         cam_mode = getattr(cam, 'mode', 'third_person')
         is_fp = cam_mode == 'first_person'
         is_free_look = is_fp or cam_mode == 'free' or self.preset == 'spectator'
@@ -335,17 +336,14 @@ class Player3DInputController:
         sy = -1.0 if self.invert_y else 1.0
 
         if self.preset != 'locked' and is_free_look and self.mouse_look_fp:
-            # --- Free-look via relative delta (fed by host) ---
             dx, dy = self._consume_pending_delta()
             if dx != 0.0 or dy != 0.0:
                 sens = self.fp_mouse_sensitivity
                 cam.rotate(dx * sens * sx, dy * sens * sy)
 
-            # Free-look implies no drag-look
             self._look_ptr_id = None
             self._last_look_pos = None
         elif self.preset != 'locked':
-            # --- Drag-look (third_person / orbit) via pointer state ---
             self._clear_pending_delta()
             for ptr in state.pointers.values():
                 if ptr.active and ptr.just_pressed and ptr.button == 0:
@@ -372,14 +370,11 @@ class Player3DInputController:
                         cam.rotate(dx * sens * sx, dy * sens * sy)
                     self._last_look_pos = (ptr.x, ptr.y)
         else:
-            # locked preset
             self._clear_pending_delta()
 
-        # In first_person mode, keep actor yaw aligned horizontally with camera view (pitch stays camera-only)
-        if is_fp and actor is not None and not getattr(actor, 'destroyed', False):
-            actor.ry = (180.0 - float(getattr(cam, 'yaw', 0.0))) % 360.0
+        if is_fp and actor is not None and not actor.destroyed:
+            actor.transform.ry = (180.0 - float(getattr(cam, 'yaw', 0.0))) % 360.0
 
-        # 2. Combat / Aim mode (RMB hold) & Throw held object (LMB click while carrying)
         rmb_down = any(p.active and p.button == 2 for p in state.pointers.values())
         lmb_just = any(p.just_pressed and p.button == 0 for p in state.pointers.values())
 
@@ -393,7 +388,6 @@ class Player3DInputController:
         else:
             self.aim_mode = False
 
-        # 3. FOV Zoom (Aim FOV + manual +/- zoom offset)
         if self.rules.get('allow_zoom', True):
             if self.is_action_down(state, 'zoom_in'):
                 self.zoom_offset = max(-35.0, self.zoom_offset - 35.0 * dt)
@@ -403,16 +397,15 @@ class Player3DInputController:
             if hasattr(cam, 'fov'):
                 cam.fov = max(15.0, min(110.0, base_fov + self.zoom_offset))
 
-        # 4. View mode toggle (first_person <-> third_person) & camera switching
         if self.is_action_just_pressed(state, 'toggle_view'):
-            if getattr(cam, 'target', None) is None and actor is not None and hasattr(world, 'watch'):
-                world.watch(actor, mode='first_person')
+            if getattr(cam, 'target', None) is None and actor is not None:
+                self._watch(world, actor, mode='first_person')
             elif getattr(cam, 'target', None) is not None:
                 next_mode = 'first_person' if getattr(cam, 'mode', 'third_person') == 'third_person' else 'third_person'
                 cam.set_mode(next_mode)
 
         if self.is_action_just_pressed(state, 'exit_camera') and self.preset == 'camera_view' and actor is not None:
-            world.watch(actor)
+            self._watch(world, actor)
             self.set_preset('character')
 
         if self.is_action_just_pressed(state, 'next_camera') and self.watch_targets:
@@ -423,7 +416,7 @@ class Player3DInputController:
                     idx = (i + 1) % len(self.watch_targets)
                     break
             nxt = self.watch_targets[idx]
-            world.watch(nxt)
+            self._watch(world, nxt)
             if nxt is None:
                 self.set_preset('spectator')
             elif nxt is actor:
@@ -431,7 +424,6 @@ class Player3DInputController:
             else:
                 self.set_preset('camera_view')
 
-        # 5. Inventory slots (1..0)
         if self.rules.get('allow_slots', False):
             for idx in range(10):
                 action_name = f'slot_{(idx + 1) % 10}'
@@ -439,12 +431,12 @@ class Player3DInputController:
                     self.active_slot = idx
                     if actor is not None:
                         actor.props['active_slot'] = idx
-                        slots = getattr(actor, 'slots', None)
+                        vis2d = getattr(actor, 'visual2d', None)
+                        slots = vis2d.slots if vis2d is not None else None
                         if slots is not None and hasattr(slots, 'select'):
                             slots.select(idx)
                     break
 
-        # 6. Spectator free flight (when preset == 'spectator' or camera has no target)
         if self.rules.get('allow_fly', False) or (getattr(cam, 'mode', 'free') == 'free' and getattr(cam, 'target', None) is None):
             mult = 2.2 if self.is_action_down(state, 'sprint') else (0.35 if self.is_action_down(state, 'crouch') else 1.0)
             step = self.fly_speed * mult * dt
@@ -469,8 +461,7 @@ class Player3DInputController:
             self._update_held_entity(dt, cam)
             return
 
-        # 7. Character movement, stances, jump & object interaction
-        if not self.rules.get('allow_move', False) or actor is None or getattr(actor, 'destroyed', False):
+        if not self.rules.get('allow_move', False) or actor is None or actor.destroyed:
             self._update_held_entity(dt, cam)
             return
 
@@ -511,7 +502,8 @@ class Player3DInputController:
         else:
             speed = self.walk_speed
 
-        rb = getattr(actor, 'rigid_body', None)
+        phys = getattr(actor, 'physics', None)
+        rb = phys.rigid_body if phys is not None else None
         grounded = bool(actor.props.get('grounded', True))
         in_air = rb is not None and not grounded and abs(rb.speed_y) > 0.35
 
@@ -523,6 +515,7 @@ class Player3DInputController:
                 rb.speed_x = 0.0
                 rb.speed_z = 0.0
 
+        vis3d = getattr(actor, 'visual3d', None)
         if self.is_action_just_pressed(state, 'jump') and rb is not None and not in_air:
             length = math.hypot(mx, mz) or 1.0
             nx = (mx / length) if moving else 0.0
@@ -533,11 +526,10 @@ class Player3DInputController:
                 rb.add_impulse(nx * rb.mass * 1.1, rb.mass * 7.8, nz * rb.mass * 1.1)
             else:
                 rb.add_impulse(0.0, rb.mass * 8.4, 0.0)
-            if hasattr(actor, 'play_clip'):
-                actor.play_clip('jump')
+            if vis3d is not None:
+                vis3d.play_clip('jump')
 
-        # Animation state sync
-        anim = getattr(actor, 'animator', None)
+        anim = vis3d.animator if vis3d is not None else None
         if anim is None or anim.current_clip != 'jump' or anim.finished:
             if self.is_crouching:
                 desired_state = 'crouch'
@@ -545,21 +537,18 @@ class Player3DInputController:
                 desired_state = 'run' if self.is_sprinting else 'walk'
             else:
                 desired_state = 'aim' if self.aim_mode else 'idle'
-            if actor.state != desired_state:
-                actor.state = desired_state
+            cur_state = vis3d.state if vis3d is not None else 'idle'
+            if cur_state != desired_state:
+                actor.set_state(desired_state)
 
         self._update_held_entity(dt, cam)
 
     def possess(self, world: Any, target: Any, *, mode: str = 'first_person', preset: str = 'character') -> None:
-        """Possess `target` 3D entity for gameplay or level-editor positioning."""
-        if target is None or getattr(target, 'destroyed', False):
+        if target is None or target.destroyed:
             return
         self.set_preset(preset)
-        if hasattr(world, 'watch'):
-            world.watch(target, mode=mode)
+        self._watch(world, target, mode=mode)
 
     def unpossess(self, world: Any, *, fallback_preset: str = 'spectator') -> None:
-        """Release current 3D entity (preserving its new coordinates) and switch camera to free spectator."""
         self.set_preset(fallback_preset)
-        if hasattr(world, 'watch'):
-            world.watch(None)
+        self._watch(world, None)

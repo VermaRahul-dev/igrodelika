@@ -24,6 +24,7 @@ shared:
       entity_type: unit
       team: enemy
       team_id: 1
+      ai: tank_enemy
       collider: { shape: box, size: [0.80, 0.80] }
       speed: 3.4
       scale: 0.84
@@ -31,7 +32,8 @@ shared:
       facing_mode: rotate
       tint_color: [1.0, 0.42, 0.42, 1.0]
       visuals: tank
-      props: { is_player: false, direction: down }
+      props: { is_player: false, direction: down, fire_cooldown: 0.9 }
+
 
     bullet:
       entity_type: projectile
@@ -42,6 +44,7 @@ shared:
       facing_mode: rotate
       tint_color: [1.0, 0.92, 0.35, 1.0]
       visuals: mdi:circle
+      # audio: { on_spawn: some_shoot_sound_in_future }
 
     explosion:
       entity_type: effect
@@ -49,7 +52,7 @@ shared:
       initial_state: boom
       auto_remove: true
       visuals: explosion
-      sounds: explosion
+      audio: { on_spawn: explosion }
 
 worlds:
   level_1:

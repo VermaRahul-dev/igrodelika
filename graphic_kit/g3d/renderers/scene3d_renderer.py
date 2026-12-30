@@ -18,7 +18,7 @@ class _EntityNode3D:
 
 
 class Scene3DRenderer:
-    """Backend-agnostic 3D scene renderer synchronizing `World3D` entities with Graphic3D."""
+    """Backend-agnostic 3D scene renderer synchronizing unified `World` entities with Graphic3D."""
 
     def __init__(
         self,
@@ -59,6 +59,7 @@ class Scene3DRenderer:
         self._skinned_nodes: list[_EntityNode3D] = []
         self._custom_shaders: dict[str, Shader3DHandle] = {}
         self._custom_shader_nodes: list[tuple[_EntityNode3D, Shader3DHandle]] = []
+        self._sky_node: Node3DHandle | None = None
 
     @property
     def canvas(self) -> Any:
@@ -91,14 +92,14 @@ class Scene3DRenderer:
             self.yaw = active_cam.yaw
             self.pitch = active_cam.pitch
 
-        world_statics = getattr(world, 'static_models', None)
+        env = getattr(world, 'environment', None)
+        world_statics = getattr(env, 'static_models', None) if env is not None else getattr(world, 'static_models', None)
         if isinstance(world_statics, list):
             self._static_models.clear()
             for model, pos, scale, rot_y, offset in world_statics:
                 self.add_static_model(model, pos=pos, scale=scale, rot_y=rot_y, offset=offset)
 
         self.rebuild()
-
 
     def _get_or_create_custom_shader(self, shader_asset: Any) -> tuple[str, Shader3DHandle | None]:
         sh_key = getattr(shader_asset, 'name', str(id(shader_asset)))
@@ -110,7 +111,6 @@ class Scene3DRenderer:
         return sh_key, sh_handle
 
     def _apply_uniforms(self, sh_handle: Shader3DHandle | None, uniforms: Any) -> None:
-        """Upload all non-empty uniforms from `ShaderUniforms` or `dict` into the target shader."""
         if not uniforms:
             return
         target = sh_handle if sh_handle is not None else self._lit_shader
@@ -120,18 +120,28 @@ class Scene3DRenderer:
             for u_name, u_val in uniforms.items():
                 self.g3d.set_shader_uniform(target, u_name, u_val)
 
-    def _sync_sky_uniforms(self, sh_handle: Shader3DHandle) -> None:
+    def _sync_sky_uniforms(self, sh_handle: Shader3DHandle, *, is_sky: bool = False) -> None:
         if self._world is None:
             return
-        sky = next((e for e in self._world.entities if not e.destroyed and hasattr(e, 'cycle')), None)
-        sky_cycle = getattr(sky, 'cycle', None)
-        if sky_cycle is not None:
-            self.g3d.set_shader_uniform(sh_handle, 'u_time', float(sky_cycle.elapsed_time))
-            self.g3d.set_shader_uniform(sh_handle, 'u_wind_speed', tuple(sky_cycle.wind_speed))
-            self.g3d.set_shader_uniform(sh_handle, 'u_cloud_coverage', float(sky_cycle.cloud_coverage))
+        env = getattr(self._world, 'environment', None)
+        if env is not None:
+            if is_sky and env.sky_uniforms:
+                self._apply_uniforms(sh_handle, env.sky_uniforms)
+            else:
+                self.g3d.set_shader_uniform(sh_handle, 'u_time', float(env.elapsed_time))
+                self.g3d.set_shader_uniform(sh_handle, 'u_wind_speed', (float(env.wind[0]), float(env.wind[2])))
+                self.g3d.set_shader_uniform(sh_handle, 'u_cloud_coverage', float(env.cloud_coverage))
+                if env.sky_cycle is not None:
+                    c = env.sky_cycle
+                    is_day = c.sun_dir[1] >= -0.05
+                    active_dir = c.sun_dir if is_day else c.moon_dir
+                    active_col = c.sun_color if is_day else tuple(v * 0.45 * abs(c.moon_phase) for v in c.moon_color[:3]) + (1.0,)
+                    self.g3d.set_shader_uniform(sh_handle, 'u_sun_dir', active_dir)
+                    self.g3d.set_shader_uniform(sh_handle, 'u_sun_color', active_col)
+                    self.g3d.set_shader_uniform(sh_handle, 'u_ambient', float(c.ambient))
 
     def rebuild(self) -> None:
-        """Rebuild render nodes for static scene models and `World3D` entities."""
+        """Rebuild render nodes for static scene models and unified `World` entities."""
         self.g3d.clear()
         self._regular_nodes.clear()
         self._skinned_nodes.clear()
@@ -139,6 +149,7 @@ class Scene3DRenderer:
         self._custom_shaders.clear()
         self._lod_manager.clear()
         self._skinned_shader = None
+        self._sky_node = None
 
         cam_tuple = (self.cam_pos[0], self.cam_pos[1], self.cam_pos[2])
         self.g3d.set_camera(cam_tuple, self.yaw, self.pitch)
@@ -150,11 +161,12 @@ class Scene3DRenderer:
 
         if self._world is not None:
             for ent in self._world.entities:
-                if ent.destroyed or not ent.visible or ent.render_model is None:
+                vis = getattr(ent, 'visual3d', None)
+                if ent.destroyed or vis is None or not vis.visible or vis.render_model is None:
                     continue
-                primary = getattr(ent.render_model, 'primary_part', None)
+                primary = getattr(vis.render_model, 'primary_part', None)
                 part_shader = getattr(primary, 'shader', None) if primary is not None else None
-                if ent.is_skinned_gpu:
+                if vis.is_skinned_gpu:
                     skinned_entities.append(ent)
                 elif part_shader is not None:
                     custom_shader_entities.append((ent, part_shader))
@@ -185,9 +197,11 @@ class Scene3DRenderer:
                 self._emit_entity(ent, track_cpu_meshes=True, bind_bones=False, shader_handle=self._lit_shader)
             )
         self.g3d.end_pass()
+
         # 2. Проход для GPU-skinned моделей
         if skinned_entities:
-            primary = getattr(skinned_entities[0].model, 'primary_part', None)
+            first_vis = skinned_entities[0].visual3d
+            primary = getattr(first_vis.model, 'primary_part', None)
             char_shader = (
                 primary.shader
                 if primary is not None and getattr(primary, 'shader', None) is not None
@@ -203,7 +217,24 @@ class Scene3DRenderer:
                 )
             self.g3d.end_pass()
 
-        # 3. Проход для статики и сущностей со своим шейдером (sky3d, foliage_wind и др.)
+        # 3. Проход для купола неба из `world.environment`
+        env = getattr(self._world, 'environment', None) if self._world is not None else None
+        sky_model = getattr(env, 'sky_model', None) if env is not None else None
+        sky_part = getattr(sky_model, 'primary_part', None) if sky_model is not None else None
+        sky_shader = getattr(sky_part, 'shader', None) if sky_part is not None else None
+
+        if sky_model is not None and sky_shader is not None:
+            _, sh_handle = self._get_or_create_custom_shader(sky_shader)
+            if sh_handle is not None:
+                self._sync_sky_uniforms(sh_handle, is_sky=True)
+                self.g3d.begin_pass(sh_handle, clear_depth=False, upload_lights=False)
+                sky_pos = (self.cam_pos[0], -3.0, self.cam_pos[2]) if env.sky_follow_camera else (0.0, -3.0, 0.0)
+                self._sky_node = self._emit_static_model(
+                    sky_model, sky_pos, 1.0, 0.0, (0.0, 0.0, 0.0), shader_handle=sh_handle
+                )
+                self.g3d.end_pass()
+
+        # 4. Проход для статики и сущностей со своим шейдером (grass и др.)
         if custom_shader_entities or custom_static_models:
             grouped: dict[str, tuple[Shader3DHandle, bool, list[Any], list[Any]]] = {}
 
@@ -217,11 +248,10 @@ class Scene3DRenderer:
             for ent, shader_asset in custom_shader_entities:
                 sh_key, sh_handle = self._get_or_create_custom_shader(shader_asset)
                 if sh_handle is not None:
-                    is_sky = hasattr(ent, 'cycle')
-                    grouped.setdefault(sh_key, (sh_handle, not is_sky, [], []))[2].append(ent)
+                    grouped.setdefault(sh_key, (sh_handle, True, [], []))[2].append(ent)
 
             for sh_handle, need_lights, ents, statics in grouped.values():
-                self._sync_sky_uniforms(sh_handle)
+                self._sync_sky_uniforms(sh_handle, is_sky=False)
                 self.g3d.begin_pass(sh_handle, clear_depth=False, upload_lights=need_lights)
 
                 for base_model, var_model, pos, eff_scale, ry, off in statics:
@@ -246,7 +276,10 @@ class Scene3DRenderer:
             expected_count = sum(
                 1
                 for e in self._world.entities
-                if not e.destroyed and e.visible and e.render_model is not None
+                if not e.destroyed
+                and getattr(e, 'visual3d', None) is not None
+                and e.visual3d.visible
+                and e.visual3d.render_model is not None
             )
             current_count = (
                 len(self._regular_nodes)
@@ -273,7 +306,8 @@ class Scene3DRenderer:
 
         for rec in self._regular_nodes:
             self._sync_node_transform(rec)
-            anim = getattr(rec.entity, 'animator', None)
+            vis = getattr(rec.entity, 'visual3d', None)
+            anim = getattr(vis, 'animator', None) if vis is not None else None
             if anim is not None and not anim.gpu_skinning:
                 for mesh_handle, part in rec.meshes:
                     if part.mesh is not None and part.mesh.vertices is not None:
@@ -283,12 +317,23 @@ class Scene3DRenderer:
             self._sync_node_transform(rec)
 
         if self._custom_shaders:
-            for sh_handle in self._custom_shaders.values():
-                self._sync_sky_uniforms(sh_handle)
+            for sh_key, sh_handle in self._custom_shaders.items():
+                self._sync_sky_uniforms(sh_handle, is_sky=(sh_key in ('sky', 'sky3d')))
 
             for rec, sh_handle in self._custom_shader_nodes:
                 self._sync_node_transform(rec)
-                self._apply_uniforms(sh_handle, getattr(rec.entity, 'shader_uniforms', None))
+                vis = getattr(rec.entity, 'visual3d', None)
+                self._apply_uniforms(sh_handle, getattr(vis, 'shader_uniforms', None))
+
+        if self._sky_node is not None and self._world is not None:
+            env = getattr(self._world, 'environment', None)
+            if env is not None and env.sky_follow_camera:
+                self.g3d.update_node(
+                    self._sky_node,
+                    (self.cam_pos[0], -3.0, self.cam_pos[2]),
+                    (0.0, 0.0, 0.0),
+                    (1.0, 1.0, 1.0),
+                )
 
         self.g3d.request_update()
 
@@ -311,7 +356,6 @@ class Scene3DRenderer:
         *,
         shader_handle: Shader3DHandle | None = None,
     ) -> Node3DHandle:
-        """Emit draw instructions for a static scene model (supporting standard, instanced, and custom uniforms)."""
         node = self.g3d.create_node(
             pos=pos,
             rot_xyz=(0.0, rot_y, 0.0),
@@ -356,9 +400,9 @@ class Scene3DRenderer:
         bind_bones: bool,
         shader_handle: Shader3DHandle | None = None,
     ) -> _EntityNode3D:
-        """Emit draw instructions for a dynamic or custom-shaded `World3D` entity."""
         tf = entity.transform
-        off = getattr(entity, 'model_offset', (0.0, 0.0, 0.0))
+        vis = entity.visual3d
+        off = getattr(vis, 'model_offset', (0.0, 0.0, 0.0))
         node = self.g3d.create_node(
             pos=(tf.tx, tf.ty, tf.tz),
             rot_xyz=(tf.rx, tf.ry, tf.rz),
@@ -367,14 +411,14 @@ class Scene3DRenderer:
         )
 
         if bind_bones:
-            anim = getattr(entity, 'animator', None)
+            anim = getattr(vis, 'animator', None)
             if anim is not None and getattr(anim, 'gpu_skinning', False):
                 self.g3d.set_node_bones(node, anim.skin_matrices, anim.max_bones)
 
-        self._apply_uniforms(shader_handle, getattr(entity, 'shader_uniforms', None))
+        self._apply_uniforms(shader_handle, getattr(vis, 'shader_uniforms', None))
 
         tracked: list[tuple[Mesh3DHandle, Any]] = []
-        for part in entity.render_model.iter_parts():
+        for part in vis.render_model.iter_parts():
             if part.mesh is None or part.mesh.vertices is None:
                 continue
 

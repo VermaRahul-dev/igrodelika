@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from game_kit.worlds.world3d.world3d import World3D
 
 
 class SurfaceSampler3D:
@@ -14,25 +11,24 @@ class SurfaceSampler3D:
 
     @staticmethod
     def sample_heights(
-        world: World3D,
+        world: Any,
         xs: np.ndarray,
         zs: np.ndarray,
         *,
-        mode: str = "surface",
+        mode: str = 'surface',
         max_slope_deg: float = 48.0,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Sample surface Y heights and valid placement mask for world-space (xs, zs) arrays.
-
-        Modes:
-          - 'surface': conforms to ground_y, elevated boxes, and mesh colliders within `max_slope_deg`.
-          - 'top': places only on elevated horizontal tops (e.g. mountain plateaus, roofs, platforms).
-        """
         n = xs.shape[0]
-        base_y = float(world.ground_y) if world.ground_y is not None else 0.0
+        env = getattr(world, 'environment', None)
+        col_sys = getattr(world, 'collision', None)
+        ground_y = env.ground_y if env is not None else getattr(world, 'ground_y', None)
+        static_cols = getattr(col_sys, 'static_colliders', ()) if col_sys is not None else ()
+        mesh_cols = getattr(col_sys, 'static_mesh_colliders', ()) if col_sys is not None else ()
+
+        base_y = float(ground_y) if ground_y is not None else 0.0
         ys = np.full(n, base_y, dtype=np.float32)
         nys = np.ones(n, dtype=np.float32)
-        has_hit = np.full(n, world.ground_y is not None, dtype=bool)
+        has_hit = np.full(n, ground_y is not None, dtype=bool)
 
         if n == 0:
             return ys, has_hit
@@ -42,8 +38,7 @@ class SurfaceSampler3D:
         min_z_pts = float(np.min(zs))
         max_z_pts = float(np.max(zs))
 
-        # 1. Проверяем статические AABB-коллайдеры (крыши, платформы, ступени)
-        for bx0, by0, bz0, bx1, by1, bz1 in world.static_colliders:
+        for bx0, by0, bz0, bx1, by1, bz1 in static_cols:
             if bx1 < min_x_pts or bx0 > max_x_pts or bz1 < min_z_pts or bz0 > max_z_pts:
                 continue
             in_box = (xs >= bx0) & (xs <= bx1) & (zs >= bz0) & (zs <= bz1)
@@ -53,14 +48,12 @@ class SurfaceSampler3D:
                 nys[higher] = 1.0
                 has_hit[higher] = True
 
-        # 2. Проверяем треугольные меш-коллайдеры (горы, скалы, холмы)
-        for col, tf in world.static_mesh_colliders:
-            tris = getattr(col, "triangles", None)
+        for col, tf in mesh_cols:
+            tris = getattr(col, 'triangles', None)
             if tris is None or len(tris) == 0:
                 continue
 
-            # Переводим все треугольники меша в мировые координаты за одну матричную операцию NumPy
-            tris_arr = np.asarray(tris, dtype=np.float32)  # (T, 3, 3)
+            tris_arr = np.asarray(tris, dtype=np.float32)
             rad = math.radians(float(tf.ry))
             cos_y, sin_y = math.cos(rad), math.sin(rad)
             sx, sy, sz = float(tf.sx), float(tf.sy), float(tf.sz)
@@ -74,7 +67,6 @@ class SurfaceSampler3D:
             wy = ly + py
             wz = -lx * sin_y + lz * cos_y + pz
 
-            # Быстрый отсев всего меша целиком по общему 2D AABB
             if (
                 np.max(wx) < min_x_pts
                 or np.min(wx) > max_x_pts
@@ -133,7 +125,7 @@ class SurfaceSampler3D:
         min_ny = math.cos(math.radians(float(max_slope_deg)))
         valid = has_hit & (nys >= min_ny)
 
-        if mode.strip().lower() == "top":
+        if mode.strip().lower() == 'top':
             valid &= ys > (base_y + 0.05)
 
         return ys, valid

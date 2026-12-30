@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from game_kit.worlds.world3d.object3d import GameObject3D
-from game_kit.worlds.world3d.sky_cycle import SkyCycle, TIME_PRESETS
+from game_kit.world.components.sky_cycle import SkyCycle, TIME_PRESETS
 
 
 class SkyDome3D(GameObject3D):

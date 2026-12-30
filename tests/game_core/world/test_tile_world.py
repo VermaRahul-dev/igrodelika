@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from game_kit.world.hazards import (
+from game_kit.world.components.hazards import (
     HAZARD_FIRE,
     HAZARD_NONE,
     HAZARD_POISON,

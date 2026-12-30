@@ -9,6 +9,7 @@ from io_kit.io_backend import IOBackend
 
 from ..asset_cache import CacheScope
 from ..io.media_asset_io import MediaAssetIO
+from ..stores.script_store import ScriptStore
 
 @dataclass
 class BundleParseState:
@@ -23,6 +24,7 @@ class BundleContext:
     io: IOBackend
     default_name: str
     media: MediaAssetIO | None = None
+    scripts: ScriptStore | None = None
     scope: CacheScope = CacheScope.LOCAL
     force: bool = False
     resolve_texture: Callable[[str], Texture | None] = lambda _name: None

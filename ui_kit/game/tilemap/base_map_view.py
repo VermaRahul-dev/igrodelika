@@ -214,28 +214,14 @@ class BaseMapView(AutoSizeMixin, Widget):
     def _resolve_follow_entity(self) -> Any:
         if self.follow_entity_id is None or self.world is None:
             return None
-        entities = getattr(self.world, 'entities', None)
-        if entities is None:
-            return None
-        getter = getattr(entities, 'get', None)
-        if callable(getter):
-            try:
-                return getter(self.follow_entity_id)
-            except Exception:
-                return None
-        for ent in entities:
-            if getattr(ent, 'entity_id', None) == self.follow_entity_id:
-                return ent
-        return None
+        return self.world.entities.get(self.follow_entity_id)
 
     def _compute_selection_center(self) -> Any:
         """Return average (row + 0.5, col + 0.5, elevation) of all alive selected entities."""
-        if self.world is None:
+        if self.world is None or self.world.selection is None:
             return None
-        selection = getattr(self.world, 'selection', None)
-        entities = getattr(self.world, 'entities', None)
-        selected_ids = getattr(selection, 'selected_ids', None)
-        if not selected_ids or entities is None:
+        selected_ids = self.world.selection.selected_ids
+        if not selected_ids:
             return None
 
         sum_r = 0.0
@@ -245,15 +231,14 @@ class BaseMapView(AutoSizeMixin, Widget):
         tmap = self.active_map
 
         for eid in selected_ids:
-            getter = getattr(entities, 'get', None)
-            ent = getter(eid) if callable(getter) else None
-            if ent is None or getattr(ent, 'destroyed', False):
+            ent = self.world.entities.get(eid)
+            if ent is None or ent.destroyed or ent.grid is None:
                 continue
-            sum_r += float(getattr(ent, 'row', 0.0)) + 0.5
-            sum_c += float(getattr(ent, 'col', 0.0)) + 0.5
+            sum_r += ent.grid.row + 0.5
+            sum_c += ent.grid.col + 0.5
             count += 1
             if tmap is not None:
-                er, ec = int(ent.row), int(ent.col)
+                er, ec = ent.grid.cell
                 if tmap.in_bounds(er, ec):
                     last_elev = tmap.get_elevation(er, ec)
 
@@ -322,14 +307,14 @@ class BaseMapView(AutoSizeMixin, Widget):
 
         ent = self._resolve_follow_entity()
         if ent is not None:
-            if getattr(ent, 'destroyed', False):
+            if ent.destroyed or ent.grid is None:
                 self.follow_entity_id = None
                 self._follow_target = None
                 return
             tmap = self.active_map
-            er, ec = int(ent.row), int(ent.col)
+            er, ec = ent.grid.cell
             elev = tmap.get_elevation(er, ec) if (tmap is not None and tmap.in_bounds(er, ec)) else 0
-            self._move_camera_towards(float(ent.row) + 0.5, float(ent.col) + 0.5, elev, dt)
+            self._move_camera_towards(ent.grid.row + 0.5, ent.grid.col + 0.5, elev, dt)
             return
 
         if self.follow_entity_id is not None:

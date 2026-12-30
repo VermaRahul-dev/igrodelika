@@ -6,7 +6,7 @@ from typing import Any
 from kivy.app import App
 
 from backend.kivy.kivy_impl import get_kivy_engine
-from game_kit.world.collision_resolver import CollisionEvent
+from game_kit.world.components.collision_resolver import CollisionEvent
 from game_kit.world.protocols import WorldEvent
 from input_kit.state import InputState
 from ui_kit.game.g2d.scene2d_view import Scene2dView

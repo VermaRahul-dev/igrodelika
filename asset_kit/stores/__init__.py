@@ -5,6 +5,7 @@ from .scene3d_store import Scene3DStore
 from .texture_store import TextureStore
 from .ui_style_store import UIStyleStore
 from .world_store import WorldAssetStore
+from .script_store import ScriptStore
 
 __all__ = [
     'AudioStore',
@@ -12,4 +13,5 @@ __all__ = [
     'TextureStore',
     'UIStyleStore',
     'WorldAssetStore',
+    'ScriptStore'
 ]

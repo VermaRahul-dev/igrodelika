@@ -45,6 +45,10 @@ class TileChangedEvent(WorldEvent):
     row: int = 0
     col: int = 0
 
+@dataclass(frozen=True, kw_only=True)
+class MapChangedEvent(WorldEvent):
+    map_name: str = ''
+
 
 class EntityProtocol(Protocol):
     """Minimal contract required for an object to be managed by EntityRegistry."""
@@ -87,4 +91,5 @@ __all__ = [
     "TileChangedEvent",
     "EntityProtocol",
     "PathfinderProtocol",
+    "MapChangedEvent"
 ]

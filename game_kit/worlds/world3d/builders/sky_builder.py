@@ -9,7 +9,7 @@ from game_kit.go.components.appearance3d import Appearance3D
 from graphic_kit.g3d.factories.model_factory import ModelFactory
 from graphic_kit.g3d.factories.sky_factory import SkyFactory
 from ..sky3d import SkyDome3D
-from ..sky_cycle import WEATHER_PRESETS, resolve_moon_color
+from ....world.components.sky_cycle import WEATHER_PRESETS, resolve_moon_color
 
 
 def build_sky(spec: dict[str, Any], **overrides: Any) -> SkyDome3D:

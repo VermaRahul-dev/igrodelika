@@ -37,6 +37,9 @@ class PathResolver:
         'fonts':      ('.ttf', '.otf'),
         'icons':      ('.png', '.svg', '.jpg', '.jpeg', '.webp'),
         'images':     ('.png', '.jpg', '.jpeg', '.webp', '.9.png'),
+        # ai
+        'ai': ('.py', '.cpp', '.swift', '.pas', '.js', '.lua', '.txt')
+
     }
 
     SCREEN_QUALIFIED_KINDS: frozenset[str] = frozenset({'textures', 'images', 'icons'})

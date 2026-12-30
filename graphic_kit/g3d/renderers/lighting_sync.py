@@ -4,7 +4,6 @@ from typing import Any
 
 from ..graphic3d import Graphic3D
 
-
 class SceneLightingSync:
     """Synchronizes global sky/sun/moon lighting and nearby point lights with Graphic3D."""
 
@@ -13,18 +12,15 @@ class SceneLightingSync:
         if world is None or not hasattr(g3d, 'set_lighting'):
             return
 
-        sky = next(
-            (e for e in world.entities if not e.destroyed and hasattr(e, 'cycle')),
-            None,
-        )
-        if sky is not None and getattr(sky, 'cycle', None) is not None:
-            cycle = sky.cycle
+        env = getattr(world, 'environment', None)
+        cycle = getattr(env, 'sky_cycle', None) if env is not None else None
+
+        if cycle is not None:
             s_dir = tuple(float(v) for v in cycle.sun_dir)
             s_col = tuple(float(v) for v in cycle.sun_color)
             m_dir = tuple(float(v) for v in getattr(cycle, 'moon_dir', (-s_dir[0], -s_dir[1], -s_dir[2])))
             m_col = tuple(float(v) for v in getattr(cycle, 'moon_color', (0.78, 0.86, 1.0, 1.0)))
 
-            # Плавное переключение направленного света между Солнцем (день) и Луной (ночь)
             if s_dir[1] >= -0.05:
                 active_dir = s_dir
                 active_col = s_col
@@ -38,7 +34,6 @@ class SceneLightingSync:
                     1.0,
                 )
 
-            # Ослабление прямого света при плотной облачности
             cloud_shade = (
                 1.0
                 - float(getattr(cycle, 'cloud_coverage', 0.0))
@@ -58,7 +53,7 @@ class SceneLightingSync:
             sun_col = (1.0, 1.0, 1.0, 1.0)
             ambient = 0.55
 
-        lights = getattr(world, 'lights', None) or ()
+        lights = (getattr(env, 'lights', None) if env is not None else getattr(world, 'lights', None)) or ()
         g3d.set_lighting(
             sun_dir=sun_dir,
             sun_color=sun_col,

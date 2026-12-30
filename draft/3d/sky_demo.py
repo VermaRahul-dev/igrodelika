@@ -6,12 +6,10 @@ from backend.kivy.kivy_impl import get_kivy_engine
 from input_kit.state import InputState
 from ui_kit.game.g3d.scene3d_view import Scene3dView
 
-
 class SkyDemoApp(App):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.view: Scene3dView | None = None
-        self._wind_scale: float = 1.0
 
     def build(self) -> Scene3dView:
         get_kivy_engine()
@@ -39,80 +37,57 @@ class SkyDemoApp(App):
         )
         return self.view
 
-    def _get_sky(self):
-        if self.view is None or self.view.world is None:
-            return None
-        return self.view.world.entities.get('sky')
-
     def _on_extra_input(self, dt: float, state: InputState) -> None:
-        sky = self._get_sky()
-        if sky is None:
+        if self.view is None or self.view.world is None:
             return
+        env = self.view.world.environment
 
-        # 1..4 — пресеты времени суток
         if state.is_key_just_pressed('1'):
-            sky.set_time('morning')
-            print('[Sky] Время: Утро')
+            env.set_time('morning')
         elif state.is_key_just_pressed('2'):
-            sky.set_time('day')
-            print('[Sky] Время: День')
+            env.set_time('day')
         elif state.is_key_just_pressed('3'):
-            sky.set_time('evening')
-            print('[Sky] Время: Вечер')
+            env.set_time('evening')
         elif state.is_key_just_pressed('4'):
-            sky.set_time('night')
-            print('[Sky] Время: Ночь')
+            env.set_time('night')
 
-        # T — пауза / ускоренный суточный цикл
         if state.is_key_just_pressed('t'):
-            sky.cycle.time_scale = 0.8 if sky.cycle.time_scale == 0.0 else 0.0
-            print(f'[Sky] Авто-ход времени: {sky.cycle.time_scale}')
+            env.time_scale = 0.8 if env.time_scale == 0.0 else 0.0
 
-        # 5 / 6 — режим облака <-> грозовые тучи
         if state.is_key_just_pressed('5'):
-            sky.set_cloud_mode('clouds')
-            print('[Sky] Режим: Лёгкие облака')
+            env.set_weather('partly_cloudy')
         elif state.is_key_just_pressed('6'):
-            sky.set_cloud_mode('storm')
-            print('[Sky] Режим: Грозовые тучи')
+            env.set_weather('storm')
 
-        # 7..0 — погодные пресеты
         if state.is_key_just_pressed('7'):
-            sky.set_weather('clear')
+            env.set_weather('clear')
         elif state.is_key_just_pressed('8'):
-            sky.set_weather('partly_cloudy')
+            env.set_weather('partly_cloudy')
         elif state.is_key_just_pressed('9'):
-            sky.set_weather('overcast')
+            env.set_weather('overcast')
         elif state.is_key_just_pressed('0'):
-            sky.set_weather('storm')
+            env.set_weather('storm')
 
-        # [ и ] — плавная регулировка покрытия и плотности при удержании
         cov_delta = 0.0
         if state.is_key_down('['):
             cov_delta -= 0.45 * dt
         if state.is_key_down(']'):
             cov_delta += 0.45 * dt
         if cov_delta != 0.0:
-            new_cov = max(0.0, min(1.0, sky.cycle.cloud_coverage + cov_delta))
+            new_cov = max(0.0, min(1.0, env.cloud_coverage + cov_delta))
             new_den = max(0.15, min(1.0, 0.25 + new_cov * 0.75))
-            sky.set_weather(new_cov, density=new_den, smooth=False)
+            env.set_weather(new_cov, density=new_den)
 
-        # - и = — скорость ветра, R — смена направления ветра
-        wx, wz = sky.cycle.wind_speed
+        wx, wy, wz = env.wind
         if state.is_key_just_pressed('-'):
-            sky.set_wind(wx * 0.6, wz * 0.6)
-            print(f'[Sky] Ветер замедлен: {sky.cycle.wind_speed}')
+            env.wind = (wx * 0.6, wy, wz * 0.6)
         elif state.is_key_just_pressed('='):
-            # Если ветер был почти нулевым, задаём базовый вектор
-            if abs(wx) < 1e-4 and abs(wz) < 1e-4:
-                sky.set_wind(0.015, 0.008)
+            if 1e-4 > abs(wx) and 1e-4 > abs(wz):
+                env.wind = (0.015, wy, 0.008)
             else:
-                sky.set_wind(wx * 1.5, wz * 1.5)
-            print(f'[Sky] Ветер ускорен: {sky.cycle.wind_speed}')
+                env.wind = (wx * 1.5, wy, wz * 1.5)
         elif state.is_key_just_pressed('r'):
-            sky.set_wind(-wx, -wz)
-            print(f'[Sky] Направление ветра изменено: {sky.cycle.wind_speed}')
-
+            env.wind = (-wx, wy, -wz)
 
 if __name__ == '__main__':
     SkyDemoApp().run()

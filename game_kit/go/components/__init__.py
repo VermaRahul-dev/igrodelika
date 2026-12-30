@@ -10,4 +10,5 @@ __all__ = [
     "FacingController",
     "GridNavigator",
     "PathFollower",
+    "DoorComponent"
 ]

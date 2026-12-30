@@ -4,7 +4,7 @@ from typing import Any
 import numpy as np
 
 from asset_kit.manager.asset_manager import AssetManager
-from game_kit.world.hazards import HAZARD_ACID, HAZARD_FIRE, HAZARD_NONE, HAZARD_POISON, HAZARD_SMOKE
+from game_kit.world.components.hazards import HAZARD_ACID, HAZARD_FIRE, HAZARD_NONE, HAZARD_POISON, HAZARD_SMOKE
 from game_kit.worlds.tile.layer.layer_rule import extract_visual_spec
 from game_kit.worlds.tile.map.tile_map import TileMap
 from graphic_kit.g2d.graphic2d import Graphic2D, GroupHandle, ShaderHandle

@@ -8,6 +8,16 @@ world:
   type: 3d
   ground_y: 0.0
   gravity: -18.0
+  sky_radius: 95.0
+  below_horizon: 0.35
+  time_of_day: day
+  time_scale: 0.0
+  transition_speed: 3.0
+  cloud_coverage: 0.40
+  cloud_density: 0.60
+  wind_speed: [ 0.015, 0.008 ]
+  sky_follow_camera: true
+  #sky_shader: sky3d
   camera:
     target: player
     mode: first_person
@@ -57,18 +67,6 @@ world:
         drag: 3.0
 
   spawn: [
-    {
-      id: sky,
-      entity_type: sky,
-      radius: 95.0,
-      below_horizon: 0.35,
-      time_of_day: day,
-      time_scale: 0.0,
-      transition_speed: 3.0,
-      cloud_coverage: 0.40,
-      cloud_density: 0.60,
-      wind_speed: [ 0.015, 0.008 ]
-    },
     {
       id: player,
       type: character,

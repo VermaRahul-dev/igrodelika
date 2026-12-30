@@ -3,7 +3,7 @@ from __future__ import annotations
 from kivy.app import App
 
 from backend.kivy.kivy_impl import get_kivy_engine
-from game_kit.worlds.world3d.door3d import Door3D
+from game_kit.go.components.door import DoorComponent
 from input_kit.state import InputState
 from ui_kit.game.g3d.scene3d_view import Scene3dView
 
@@ -26,22 +26,23 @@ class Doors3DApp(App):
         )
         return self.view
 
-    def _find_nearest_door(self, max_dist: float = 2.8) -> Door3D | None:
+    def _find_nearest_door(self, max_dist: float = 2.8) -> tuple[object, DoorComponent] | None:
         if self.view is None or self.view.world is None:
             return None
         player = self.view.world.entities.get('player')
         if player is None:
             return None
-        px, py, pz = float(player.x), float(player.y), float(player.z)
-        best: Door3D | None = None
+        px, py, pz = player.transform.position
+        best: tuple[object, DoorComponent] | None = None
         best_d2 = max_dist * max_dist
         for ent in self.view.world.entities:
-            if isinstance(ent, Door3D) and not ent.destroyed:
-                ax, ay, az = ent.anchor_pos
+            if not ent.destroyed and isinstance(ent.modifiers, DoorComponent):
+                door = ent.modifiers
+                ax, ay, az = door.anchor_pos
                 d2 = (ax - px) ** 2 + (az - pz) ** 2
-                if d2 <= best_d2 and abs(ay - py) <= ent.door_height:
+                if best_d2 >= d2 and door.door_height >= abs(ay - py):
                     best_d2 = d2
-                    best = ent
+                    best = (ent, door)
         return best
 
     def _on_input(self, dt: float, inp: InputState) -> None:
@@ -63,10 +64,10 @@ class Doors3DApp(App):
         self._shift_was_down = shift_held
 
         if inp.is_key_just_pressed('e') and self.peek_mode:
-            door = self._find_nearest_door()
-            if door is not None:
-                # Компенсируем стандартный toggle контроллера и ставим peek_ratio=0.55
-                door.interact(peek=True, peek_ratio=0.55)
+            hit = self._find_nearest_door()
+            if hit is not None:
+                door_obj, door = hit
+                door.interact(door_obj, peek=True, peek_ratio=0.55)
 
 if __name__ == '__main__':
     Doors3DApp().run()

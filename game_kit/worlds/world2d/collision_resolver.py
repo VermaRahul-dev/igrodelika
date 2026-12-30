@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from game_kit.world.collision_resolver import BaseCollisionResolver
+from game_kit.world.components.collision_resolver import BaseCollisionResolver
 from math_kit import Collider2D, Transform
 
 AABB2D = tuple[float, float, float, float]  # (min_x, min_y, max_x, max_y)

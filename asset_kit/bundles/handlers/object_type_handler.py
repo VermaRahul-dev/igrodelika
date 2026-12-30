@@ -30,12 +30,23 @@ def _resolve_asset_entry(value: Any, ctx: BundleContext) -> Any:
     return value
 
 
+def _preload_ai_references(spec: dict[str, Any], ctx: BundleContext) -> None:
+    """Preload and compile AI scripts referenced by `spec['ai']` into `ScriptStore` cache."""
+    raw_ai = spec.get('ai')
+    if not raw_ai or ctx is None or ctx.scripts is None:
+        return
+    names = [raw_ai] if isinstance(raw_ai, str) else list(raw_ai)
+    for item in names:
+        if isinstance(item, str) and item.strip():
+            ctx.scripts.load(item.strip(), scope=ctx.scope, force=ctx.force)
+
+
 def normalize_object_type_spec(
     name: str,
     raw_spec: dict[str, Any],
     ctx: Any = None,
 ) -> dict[str, Any]:
-    """Normalize a single object prefab dict into standard `GameObject.from_spec` format."""
+    """Normalize a single object prefab dict into standard `GameObject` spec format."""
     spec: dict[str, Any] = dict(raw_spec)
 
     kind = str(spec.get('kind') or spec.get('name') or name or 'entity').strip()
@@ -92,9 +103,8 @@ def normalize_object_type_spec(
     raw_props = spec.get('props')
     spec['props'] = dict(raw_props) if isinstance(raw_props, dict) else {}
 
+    _preload_ai_references(spec, ctx)
     return spec
-
-
 
 
 class ObjectTypeSectionHandler:

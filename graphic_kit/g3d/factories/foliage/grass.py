@@ -34,10 +34,10 @@ def _attach_grass_uniforms(
     w_str = max(0.0, float(wind_strength))
     for part in model.iter_parts():
         part.shader_uniforms.update(
-            procedural_blades=0.0,
-            dryness=d_val,
-            dry_color=d_col,  # type: ignore[arg-type]
-            wind_strength=w_str,
+            u_procedural_blades=0.0,   # или 1.0, если хотим процедурные травинки
+            u_dryness=d_val,
+            u_dry_color=d_col,
+            u_wind_strength=w_str,
         )
 
 

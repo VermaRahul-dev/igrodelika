@@ -1,5 +1,3 @@
-"""Declarative 3D scene viewport widget binding `World3D` to `Scene3DRenderer`, `Engine.loop`, and post-process overlays."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -24,52 +22,42 @@ from kivy.properties import (
 )
 from kivy.uix.widget import Widget
 
+import game_kit.go.components.door  # noqa: F401 - registers 'door' factory in GameObjectBuilder
 from asset_kit.manager.asset_manager import AssetManager
 from di.engine import Engine
-from game_kit.worlds.world3d.world3d import World3D
-from game_kit.worlds.world3d.world_builder import World3DBuilder
+from game_kit.world.world import World
+from game_kit.world.world_builder import WorldBuilder
+from game_kit.worlds.world3d.collision_resolver3d import CollisionResolver3D
 from game_kit.worlds.world3d.input_controller import Player3DInputController
 from graphic_kit.g3d.renderers.scene3d_renderer import Scene3DRenderer
 from input_kit.state import InputState
 
 from ...mixins.auto_size_mixin import AutoSizeMixin
 
-
 class Scene3dView(AutoSizeMixin, Widget):
-    """Reusable 3D viewport widget with stencil clipping, `Engine.loop` integration, camera controls, and overlays.
+    """Reusable 3D viewport widget with stencil clipping, `Engine.loop` integration, camera controls, and overlays."""
 
-    Input handling is delegated to the active `InputBackend` (e.g. `KivyInputBackend`):
-      - `Engine.inputs.set_relative_mouse_mode(enabled)` toggles free-look cursor capture;
-      - `state.mouse_delta` carries the relative mouse delta accumulated since last poll;
-      - `Player3DInputController` is the single source of truth for `cam.rotate`.
-    """
-
-    # World & manifest properties
     world = ObjectProperty(None, allownone=True)
     manifest = StringProperty('')
     background_color = ListProperty([0.08, 0.10, 0.14, 1.0])
 
-    # 3D shaders
     lit_shader = StringProperty('lit3d')
     skinned_shader = StringProperty('skinned3d')
 
-    # Post-process / camera / visor overlays
     overlay_shader = StringProperty('')
     overlay_color = ListProperty([0.0, 0.0, 0.0, 0.0])
 
-    # Simulation loop & hooks
     auto_tick = BooleanProperty(True)
     auto_step = BooleanProperty(True)
     target_fps = NumericProperty(60.0)
     input_handler = ObjectProperty(None, allownone=True)
 
-    # Camera & controller properties
     follow_entity_id = ObjectProperty(None, allownone=True)
     camera_mode = OptionProperty('third_person', options=('first_person', 'third_person', 'orbit', 'free'))
     control_preset = OptionProperty('character', options=('character', 'spectator', 'camera_view', 'locked'))
     camera_controls = BooleanProperty(True)
     camera_speed = NumericProperty(6.0)
-    rotate_button = NumericProperty(0)  # 0 = left mouse / primary touch, 1 = right, 2 = middle
+    rotate_button = NumericProperty(0)
 
     mouse_sensitivity = NumericProperty(0.25)
     invert_y = BooleanProperty(False)
@@ -77,12 +65,10 @@ class Scene3dView(AutoSizeMixin, Widget):
     fp_mouse_sensitivity = NumericProperty(0.05)
 
     def __init__(self, **kwargs: Any) -> None:
-        # Touch / pointer state (drag-look in third_person/orbit)
         self._active_pointer_id: int | None = None
         self._attached_world_id: int | None = None
         self._mouse_captured: bool = True
 
-        # Overlay state
         self._overlay_ctx: RenderContext | None = None
         self._overlay_shader_rect: Rectangle | None = None
         self._overlay_shader_color: Color | None = None
@@ -119,7 +105,6 @@ class Scene3dView(AutoSizeMixin, Widget):
         self.canvas.add(self.renderer.canvas)
 
         with self.canvas.after:
-            # Tint / hit-flash rectangle over 3D view (clipped by viewport stencil)
             self._flash_color_instr = Color(*self.overlay_color)
             self._flash_rect_instr = Rectangle(pos=self.pos, size=self.size)
             StencilUnUse()
@@ -155,17 +140,14 @@ class Scene3dView(AutoSizeMixin, Widget):
         self._sync_viewport()
         self._sync_tick_timer()
 
-    # ------------------------------------------------------------------ #
-    #  World & Manifest Loading
-    # ------------------------------------------------------------------ #
-
-    def load_manifest(self, manifest_name: str) -> World3D:
-        """Load a 3D world bundle from `AssetManager` and attach it to the viewport."""
+    def load_manifest(self, manifest_name: str) -> World:
+        """Load a 3D world bundle from `AssetManager` into a unified `World`."""
         world_spec = self.assets.load_world_bundle(str(manifest_name))
-        w = World3D()
-        World3DBuilder.build(w, world_spec)
-        if w.gravity == 0.0:
-            w.gravity = -18.0
+        w = World(mode='3d')
+        w.collision = CollisionResolver3D(w)
+        WorldBuilder.build(w, world_spec)
+        if w.environment.gravity == (0.0, 0.0, 0.0):
+            w.environment.gravity = (0.0, -18.0, 0.0)
         self.world = w
         return w
 
@@ -189,10 +171,6 @@ class Scene3dView(AutoSizeMixin, Widget):
         self._sync_camera_target()
         self._sync_viewport()
         self.renderer.sync()
-
-    # ------------------------------------------------------------------ #
-    #  Viewport, Stencil & Camera Sync
-    # ------------------------------------------------------------------ #
 
     def _sync_controller_props(self, *_args: Any) -> None:
         self.controller.set_preset(str(self.control_preset))
@@ -228,18 +206,15 @@ class Scene3dView(AutoSizeMixin, Widget):
         w = self.world
         if w is None or self.follow_entity_id is None:
             return
-        if hasattr(w, 'watch'):
-            w.watch(self.follow_entity_id, mode=str(self.camera_mode))
+        target = w.entities.get(self.follow_entity_id)
+        if target is not None and w.active_camera is not None:
+            w.active_camera.attach(target, mode=str(self.camera_mode), align_yaw=True)
 
     def _sync_camera_mode(self, *_args: Any) -> None:
         w = self.world
         cam = getattr(w, 'active_camera', None) if w is not None else None
         if cam is not None and hasattr(cam, 'set_mode'):
             cam.set_mode(str(self.camera_mode))
-
-    # ------------------------------------------------------------------ #
-    #  Post-Process / Camera / Visor Overlays
-    # ------------------------------------------------------------------ #
 
     def _on_overlay_prop_changed(self, *_args: Any) -> None:
         self._sync_overlay_visuals()
@@ -350,10 +325,6 @@ class Scene3dView(AutoSizeMixin, Widget):
                 self._overlay_ctx[k] = v
             self._overlay_ctx.ask_update()
 
-    # ------------------------------------------------------------------ #
-    #  Simulation Loop & Input
-    # ------------------------------------------------------------------ #
-
     def _sync_tick_timer(self, *_args: Any) -> None:
         if self.auto_tick:
             Engine.loop.target_fps = max(1.0, float(self.target_fps))
@@ -368,14 +339,9 @@ class Scene3dView(AutoSizeMixin, Widget):
             self.input_handler(clamped_dt, state)
         self.update(clamped_dt, state)
 
-    # ------------------------------------------------------------------ #
-    #  Touch handling (drag-look in third_person/orbit; buttons; scroll)
-    # ------------------------------------------------------------------ #
-
     def on_touch_down(self, touch: Any) -> bool:
         if not self.collide_point(*touch.pos):
             return super().on_touch_down(touch)
-        # Если курсор был освобождён по Esc/F11 — клик по 3D-окну возвращает управление камерой
         if not self._mouse_captured:
             self._mouse_captured = True
             return True
@@ -401,10 +367,6 @@ class Scene3dView(AutoSizeMixin, Widget):
             return True
         return super().on_touch_up(touch)
 
-    # ------------------------------------------------------------------ #
-    #  Per-frame update
-    # ------------------------------------------------------------------ #
-
     def _is_free_look_active(self, cam: Any) -> bool:
         if not self._mouse_captured:
             return False
@@ -418,19 +380,9 @@ class Scene3dView(AutoSizeMixin, Widget):
     def _resolve_target_entity(self) -> Any:
         if self.world is None or self.follow_entity_id is None:
             return None
-        entities = getattr(self.world, 'entities', None)
-        if entities is None:
-            return None
-        getter = getattr(entities, 'get', None)
-        if callable(getter):
-            return getter(self.follow_entity_id)
-        for ent in entities:
-            if getattr(ent, 'entity_id', None) == self.follow_entity_id:
-                return ent
-        return None
+        return self.world.entities.get(self.follow_entity_id)
 
     def update(self, dt: float, input_state: InputState | None = None) -> None:
-        """Advance world simulation, controller input, overlay effects, and sync 3D renderer."""
         state = input_state if input_state is not None else Engine.inputs.poll_state()
 
         if self.world is not None and self.auto_step:
@@ -438,17 +390,13 @@ class Scene3dView(AutoSizeMixin, Widget):
 
         if self.camera_controls and self.world is not None:
             cam = getattr(self.world, 'active_camera', None)
-
-            # Esc / F11 releases cursor and pauses free-look
             if state.is_key_just_pressed('escape') or state.is_key_just_pressed('f11'):
                 if self._mouse_captured:
                     self._mouse_captured = False
 
             want_relative = bool(Window.focus) and self._is_free_look_active(cam)
-            # Backend owns cursor capture / SDL relative mode / edge warp fallback
             Engine.inputs.set_relative_mouse_mode(want_relative)
 
-            # Feed relative mouse delta (backend accumulated it) into controller
             mdx, mdy = state.mouse_delta
             if mdx != 0.0 or mdy != 0.0:
                 self.controller.feed_mouse_delta(mdx, mdy)
@@ -467,7 +415,6 @@ class Scene3dView(AutoSizeMixin, Widget):
         if self.world is not None:
             self.renderer.sync()
         self._sync_overlay_visuals(dt)
-
 
 from kivy.factory import Factory
 Factory.register('Scene3dView', cls=Scene3dView)

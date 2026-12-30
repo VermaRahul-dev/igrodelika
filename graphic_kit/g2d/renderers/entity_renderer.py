@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from graphic_kit.g2d.graphic2d import Graphic2D, GroupHandle
 from graphic_kit.g2d.renderers.visual_compiler import CanvasLayerPlayer, compile_visual_stack
-
 
 def _freeze_sig(sig: Any) -> Any:
     """Create a copied snapshot of a visual signature for change detection."""
@@ -14,7 +14,6 @@ def _freeze_sig(sig: Any) -> Any:
     if isinstance(sig, list):
         return [_freeze_sig(v) for v in sig]
     return sig
-
 
 @dataclass(slots=True)
 class _EntityVisualRecord:
@@ -30,7 +29,6 @@ class _EntityVisualRecord:
         yield from self.base_stack
         for stack in self.slot_stacks.values():
             yield from stack
-
 
 class EntityRenderer:
     """Smart entity renderer managing visual stacks, slots, animations, and dirty state externally."""
@@ -63,16 +61,18 @@ class EntityRenderer:
             rec.dirty = True
 
     def _sync_record(self, entity: Any) -> _EntityVisualRecord:
-        eid = getattr(entity, 'entity_id', id(entity))
+        eid = entity.info.entity_id
         rec = self._records.get(eid)
         if rec is None:
             rec = _EntityVisualRecord()
             self._records[eid] = rec
 
-        auto_play = bool(getattr(entity, 'playing', True))
+        vis = entity.visual2d
+        if vis is None:
+            return rec
 
-        # 1. Основной визуал сущности
-        cur_sig = getattr(entity, 'current_visual', None)
+        auto_play = vis.playing
+        cur_sig = vis.current_visual
         if rec.base_sig != cur_sig:
             rec.base_stack = compile_visual_stack(
                 cur_sig,
@@ -82,8 +82,7 @@ class EntityRenderer:
             rec.base_sig = _freeze_sig(cur_sig)
             rec.dirty = True
 
-        # 2. Независимые слои-слоты (работает и с VisualSlots, и с обычным dict)
-        raw_slots = getattr(entity, 'slots', None)
+        raw_slots = vis.slots
         if raw_slots:
             active_keys = set(raw_slots.keys())
             for stale_key in list(rec.slot_stacks.keys()):
@@ -109,7 +108,6 @@ class EntityRenderer:
 
         return rec
 
-
     def step(
         self,
         dt: float,
@@ -128,14 +126,14 @@ class EntityRenderer:
         seen_ids: set[Any] = set()
 
         for entity in list(entities):
-            eid = getattr(entity, 'entity_id', id(entity))
-            if getattr(entity, 'destroyed', False):
+            eid = entity.info.entity_id
+            if entity.destroyed:
                 if self._records.pop(eid, None) is not None:
                     any_changed = True
                 continue
 
             seen_ids.add(eid)
-            if getattr(entity, '_dirty_mask', 0):
+            if entity._dirty_mask:
                 any_changed = True
 
             had_record = eid in self._records
@@ -143,7 +141,8 @@ class EntityRenderer:
             if not had_record or rec.dirty:
                 any_changed = True
 
-            if not getattr(entity, 'playing', True):
+            vis = entity.visual2d
+            if vis is None or not vis.playing:
                 continue
 
             players = list(rec.iter_all_players())
@@ -162,14 +161,11 @@ class EntityRenderer:
                 else:
                     all_finished = False
 
-            if all_finished and getattr(entity, 'auto_remove', False):
+            if all_finished and entity.auto_remove:
                 if callable(on_auto_remove):
                     on_auto_remove(entity)
                 else:
-                    try:
-                        entity.destroyed = True
-                    except AttributeError:
-                        pass
+                    entity.destroyed = True
                 self._records.pop(eid, None)
                 any_changed = True
 
@@ -179,7 +175,6 @@ class EntityRenderer:
             any_changed = True
 
         return any_changed
-
     @staticmethod
     def draw_player_stack(
         g2d: Graphic2D,
@@ -227,7 +222,6 @@ class EntityRenderer:
                     tc = tuple(base) if base is not None else (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
 
                 if tc is not None and len(tc) == 8:
-                    # Kivy tex_coords: (u0,v0, u1,v1, u2,v2, u3,v3) -> BL, BR, TR, TL
                     if flip_x:
                         tc = (tc[2], tc[3], tc[0], tc[1], tc[6], tc[7], tc[4], tc[5])
                     if flip_y:
@@ -237,7 +231,6 @@ class EntityRenderer:
 
         if has_rot:
             g2d.pop_transform(group)
-
 
     def render(
         self,
@@ -265,53 +258,68 @@ class EntityRenderer:
 
         sorted_entities = sorted(
             entities,
-            key=lambda e: (getattr(e, 'z_layer', 1), getattr(e, 'depth_row', getattr(e, 'row', 0))),
+            key=lambda e: (
+                e.info.z_layer,
+                (e.grid.row + (e.grid.footprint[0] - 1) * 0.5) if e.grid is not None else e.transform.ty,
+            ),
         )
 
         for entity in sorted_entities:
-            if not getattr(entity, 'visible', True) or getattr(entity, 'destroyed', False):
+            vis = entity.visual2d
+            if vis is None or not vis.visible or entity.destroyed:
                 continue
 
-            er, ec = getattr(entity, 'cell', (int(getattr(entity, 'row', 0)), int(getattr(entity, 'col', 0))))
-            is_own = getattr(entity, 'team_id', 0) == viewer_team
+            if entity.grid is not None:
+                row, col = entity.grid.row, entity.grid.col
+                er, ec = entity.grid.cell
+                fp_r, fp_c = entity.grid.footprint
+                submerged = entity.grid.submerged
+                visible_in_fog = bool(entity.props.get('visible_in_fog', False))
+            else:
+                row, col = entity.transform.ty, entity.transform.tx
+                er, ec = int(round(row)), int(round(col))
+                fp_r, fp_c = 1, 1
+                submerged = False
+                visible_in_fog = False
+
+            is_own = entity.info.team_id == viewer_team
 
             if viewer_team is not None and fog_enabled and not is_own and callable(get_fog):
                 fog_val = get_fog(er, ec)
                 if fog_val == fog_unexplored_val:
                     continue
-                if fog_val != fog_visible_val and not getattr(entity, 'visible_in_fog', False):
+                if fog_val != fog_visible_val and not visible_in_fog:
                     continue
 
-            if getattr(entity, 'submerged', False) and not is_own:
+            if submerged and not is_own:
                 continue
 
             elev = get_elevation(er, ec) if callable(get_elevation) else 0
-            px, py = world_to_canvas_px(float(getattr(entity, 'row', er)), float(getattr(entity, 'col', ec)), elev)
+            px, py = world_to_canvas_px(row, col, elev)
 
-            fp_r, fp_c = getattr(entity, 'footprint', (1, 1))
             if projection == 'ortho' and fp_r > 1:
                 py -= (fp_r - 1) * step_px
 
-            ew = csize * fp_c * float(getattr(entity, 'scale_x', 1.0))
-            eh = csize * fp_r * float(getattr(entity, 'scale_y', 1.0))
+            ew = csize * fp_c * entity.transform.sx
+            eh = csize * fp_r * entity.transform.sy
             ex = px + (csize * fp_c - ew) * 0.5
             ey = py + (csize * fp_r - eh) * 0.5
 
-            eid = getattr(entity, 'entity_id', id(entity))
+            eid = entity.info.entity_id
             if eid in selected_set:
                 g2d.set_color(group, self.selection_ring_color)
                 g2d.draw_rect(group, ex, ey, ew, eh)
 
             rec = self._sync_record(entity)
-            tr, tg, tb, ta = getattr(entity, 'tint_color', (1.0, 1.0, 1.0, 1.0))
-            if getattr(entity, 'submerged', False):
+            tr, tg, tb, ta = vis.tint_color
+            if submerged:
                 tint = (tr * 0.55, tg * 0.75, tb * 1.0, ta * 0.65)
             else:
                 tint = (tr, tg, tb, ta)
 
-            angle = float(getattr(entity, 'angle', 0.0))
-            flip_x = bool(getattr(entity, 'flip_x', False))
-            flip_y = bool(getattr(entity, 'flip_y', False))
+            angle = entity.transform.rz
+            flip_x = vis.flip_x
+            flip_y = vis.flip_y
 
             if abs(angle) > 1e-3:
                 g2d.push_transform(group)
@@ -338,5 +346,4 @@ class EntityRenderer:
                     )
 
             rec.dirty = False
-            if hasattr(entity, '_dirty_mask'):
-                entity._dirty_mask = 0
+            entity._dirty_mask = 0

@@ -1,21 +1,18 @@
-"""3D simulation camera with entity attachment, view modes, smooth follow, obstacle avoidance, and screen overlays."""
-
 from __future__ import annotations
 
 import math
 from typing import Any
 
-
 class Camera3D:
     """
     3D camera controller supporting `first_person`, `third_person`, `orbit`, and `free` modes.
-    Can be attached to any `GameObject3D` and registered as `world.active_camera`.
+    Can be attached to any unified `GameObject` and registered as `world.active_camera`.
     """
 
     def __init__(
         self,
         *,
-        mode: str = "third_person",
+        mode: str = 'third_person',
         target: Any = None,
         position: tuple[float, float, float] = (0.0, 1.6, 4.0),
         yaw: float = 0.0,
@@ -33,7 +30,7 @@ class Camera3D:
         sync_target_yaw: bool | None = None,
         min_pitch: float = -80.0,
         max_pitch: float = 85.0,
-        overlay_shader: str = "",
+        overlay_shader: str = '',
         overlay_color: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
         overlay_uniforms: dict[str, Any] | None = None,
     ) -> None:
@@ -60,8 +57,7 @@ class Camera3D:
         self.min_pitch: float = float(min_pitch)
         self.max_pitch: float = float(max_pitch)
 
-        # Post-process overlay settings (e.g. security camera scanlines, sniper scope, visor tint)
-        self.overlay_shader: str = str(overlay_shader or "")
+        self.overlay_shader: str = str(overlay_shader or '')
         self.overlay_color: tuple[float, float, float, float] = (
             float(overlay_color[0]),
             float(overlay_color[1]),
@@ -75,8 +71,8 @@ class Camera3D:
 
     def _restore_hidden_target(self) -> None:
         if self._hidden_target is not None:
-            if not getattr(self._hidden_target, "destroyed", False):
-                self._hidden_target.visible = True
+            if not self._hidden_target.destroyed and self._hidden_target.visual3d is not None:
+                self._hidden_target.visual3d.visible = True
             self._hidden_target = None
 
     @property
@@ -92,19 +88,16 @@ class Camera3D:
 
     @property
     def forward_xz(self) -> tuple[float, float]:
-        """Horizontal forward direction (dx, dz) on the XZ plane based on camera yaw."""
         rad = math.radians(self.yaw)
         return (math.sin(rad), -math.cos(rad))
 
     @property
     def right_xz(self) -> tuple[float, float]:
-        """Horizontal right direction (dx, dz) on the XZ plane based on camera yaw."""
         rad = math.radians(self.yaw)
         return (math.cos(rad), math.sin(rad))
 
     @property
     def forward_vector(self) -> tuple[float, float, float]:
-        """3D unit look direction vector (dx, dy, dz) incorporating both yaw and pitch."""
         yaw_rad = math.radians(self.yaw)
         pitch_rad = math.radians(self.pitch)
         cp = math.cos(pitch_rad)
@@ -115,65 +108,69 @@ class Camera3D:
         )
 
     def rotate(self, delta_yaw: float, delta_pitch: float = 0.0) -> None:
-        """Adjust camera yaw and clamped pitch by delta degrees."""
         self.yaw = (self.yaw + float(delta_yaw)) % 360.0
         self.pitch = max(self.min_pitch, min(self.max_pitch, self.pitch + float(delta_pitch)))
 
     def set_mode(self, mode: str) -> None:
-        """Switch camera mode ('first_person', 'third_person', 'orbit', 'free')."""
         self.mode = str(mode).strip().lower()
         self._smooth_pos = None
-        if self.mode != "first_person":
+        if self.mode != 'first_person':
             self._restore_hidden_target()
 
     def attach(self, target: Any, *, mode: str | None = None, align_yaw: bool = True) -> None:
-        """Attach camera to a target entity and optionally align yaw with the entity's facing."""
         if self._hidden_target is not None and self._hidden_target is not target:
             self._restore_hidden_target()
         self.target = target
         self._smooth_pos = None
         if mode is not None:
             self.mode = str(mode).strip().lower()
-        if self.mode != "first_person":
+        if self.mode != 'first_person':
             self._restore_hidden_target()
 
         if self.target is not None and align_yaw:
-            self.yaw = (180.0 - float(self.target.ry)) % 360.0
+            self.yaw = (180.0 - self.target.transform.ry) % 360.0
 
     def _compute_target_heights(self) -> tuple[float, float]:
-        """Estimate eye height and shoulder pivot height from target's active collider."""
-        col = getattr(self.target, "collider", None)
+        phys = getattr(self.target, 'physics', None)
+        col = phys.collider if phys is not None else None
         if col is not None:
             _x0, y0, _z0, _x1, y1, _z1 = col.get_world_aabb(self.target.transform)
             h = max(0.4, y1 - y0)
             return h * self.eye_height_ratio, h * 0.72
         return 1.58, 1.20
 
+    @staticmethod
+    def _raycast_world(world: Any, origin: tuple[float, float, float], direction: tuple[float, float, float], max_dist: float) -> float | None:
+        if world is None:
+            return None
+        col_sys = getattr(world, 'collision', None)
+        ray_fn = getattr(col_sys, 'raycast_environment', None) or getattr(col_sys, 'raycast', None)
+        if callable(ray_fn):
+            return ray_fn(origin, direction, max_distance=max_dist)
+        return None
+
     def _clamp_above_surfaces(self, world: Any, min_base_y: float | None = None) -> None:
-        """Ensure camera never dips below ground_y, target floor level, or terrain height."""
         floor_y = -1e9
         if min_base_y is not None:
             floor_y = max(floor_y, float(min_base_y))
         if world is not None:
-            gy = getattr(world, "ground_y", None)
+            env = getattr(world, 'environment', None)
+            gy = env.ground_y if env is not None else getattr(world, 'ground_y', None)
             if gy is not None:
                 floor_y = max(floor_y, float(gy))
-            ray_fn = getattr(world, "raycast_world", None) or getattr(world, "raycast_environment", None)
-            if callable(ray_fn):
-                hit_down = ray_fn((self.x, self.y + 1.2, self.z), (0.0, -1.0, 0.0), max_distance=1.2 + self.floor_margin)
-                if hit_down is not None:
-                    surf_y = (self.y + 1.2) - float(hit_down)
-                    floor_y = max(floor_y, surf_y)
+            hit_down = self._raycast_world(world, (self.x, self.y + 1.2, self.z), (0.0, -1.0, 0.0), 1.2 + self.floor_margin)
+            if hit_down is not None:
+                floor_y = max(floor_y, (self.y + 1.2) - float(hit_down))
 
         if floor_y > -1e8:
             self.y = max(self.y, floor_y + self.floor_margin)
 
     def update(self, dt: float, world: Any = None) -> None:
-        """Recompute camera world position from target transform, mode, smooth damping, and world obstacles."""
-        if self.target is None or self.mode == "free":
+        if self.target is None or self.mode == 'free':
             self._restore_hidden_target()
-            if self.mode == "free" and world is not None:
-                gy = getattr(world, "ground_y", None)
+            if self.mode == 'free' and world is not None:
+                env = getattr(world, 'environment', None)
+                gy = env.ground_y if env is not None else getattr(world, 'ground_y', None)
                 if gy is not None:
                     self.y = max(self.y, float(gy) + 0.15)
             return
@@ -187,24 +184,23 @@ class Camera3D:
         should_sync = (
             self.sync_target_yaw
             if self.sync_target_yaw is not None
-            else (self.mode in ("first_person", "third_person"))
+            else (self.mode in ('first_person', 'third_person'))
         )
         if should_sync:
-            self.target.ry = 180.0 - self.yaw
+            self.target.transform.ry = 180.0 - self.yaw
 
         fx, fz = self.forward_xz
         rx, rz = self.right_xz
         eye_h, pivot_h = self._compute_target_heights()
-        tx = float(self.target.x)
-        ty = float(self.target.y)
-        tz = float(self.target.z)
+        tx, ty, tz = self.target.transform.position
 
-        if self.mode == "first_person":
-            if self.hide_target_in_fp:
+        if self.mode == 'first_person':
+            vis3d = getattr(self.target, 'visual3d', None)
+            if self.hide_target_in_fp and vis3d is not None:
                 if self._hidden_target is not None and self._hidden_target is not self.target:
                     self._restore_hidden_target()
-                if getattr(self.target, "visible", True):
-                    self.target.visible = False
+                if vis3d.visible:
+                    vis3d.visible = False
                     self._hidden_target = self.target
             else:
                 self._restore_hidden_target()
@@ -217,7 +213,7 @@ class Camera3D:
         self._restore_hidden_target()
 
         raw_origin = (tx, ty + pivot_h, tz)
-        if self._smooth_pos is None or dt <= 0.0 or self.smooth_speed <= 0.0:
+        if self._smooth_pos is None or 0.0 >= dt or 0.0 >= self.smooth_speed:
             self._smooth_pos = [raw_origin[0], raw_origin[1], raw_origin[2]]
         else:
             alpha_xz = min(1.0, self.smooth_speed * dt)
@@ -229,7 +225,7 @@ class Camera3D:
         origin = (self._smooth_pos[0], self._smooth_pos[1], self._smooth_pos[2])
 
         pitch_rad = math.radians(self.pitch)
-        shoulder = self.shoulder_offset if self.mode == "third_person" else 0.0
+        shoulder = self.shoulder_offset if self.mode == 'third_person' else 0.0
 
         dir_x = -fx * math.cos(pitch_rad) + rx * (shoulder / self.distance)
         dir_y = -math.sin(pitch_rad)
@@ -240,11 +236,9 @@ class Camera3D:
         dir_z /= d_len
 
         safe_dist = self.distance
-        if world is not None:
-            ray_fn = getattr(world, "raycast_world", None) or getattr(world, "raycast_environment", None)
-            wall_dist = ray_fn(origin, (dir_x, dir_y, dir_z), max_distance=self.distance)
-            if wall_dist is not None:
-                safe_dist = max(self.min_distance, wall_dist - self.wall_margin)
+        wall_dist = self._raycast_world(world, origin, (dir_x, dir_y, dir_z), self.distance)
+        if wall_dist is not None:
+            safe_dist = max(self.min_distance, wall_dist - self.wall_margin)
 
         self.x = origin[0] + dir_x * safe_dist
         self.y = origin[1] + dir_y * safe_dist

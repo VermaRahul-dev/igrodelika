@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from di.engine import Engine
 from asset_kit.manager.asset_manager import AssetManager
+from di.engine import Engine
 from io_kit.io_backend import IOBackend
 from io_kit.path_resolver import PathResolver
 
@@ -57,8 +57,8 @@ def bootstrap_assets(
     # 3. Select backend drivers using the configured IOBackend
     if backend == 'kivy':
         from backend.kivy import get_kivy_engine
-        from backend.kivy.metrics_adapter import sync_kivy_metrics
         from backend.kivy.kivy_gl_caps import detect_and_store_kivy_gl
+        from backend.kivy.metrics_adapter import sync_kivy_metrics
 
         mdi_path = io.find('materialdesignicons-webfont.ttf', kind='fonts')
         get_kivy_engine(mdi_font_path=mdi_path)
@@ -88,7 +88,12 @@ def bootstrap_assets(
         auto_detect_lang=auto_detect_lang,
     )
 
-    # 5. Wire domain codecs & UI styles
+    # 5. Wire AI script compilers (.py + future syntax transpiled languages)
+    from game_kit.ai.compilers import compile_python_ai
+
+    assets.scripts.register_compiler('.py', compile_python_ai)
+
+    # 6. Wire domain codecs & UI styles
     from asset_kit.menu_parser import MenuParser
     from ui_kit.assets import DEFAULT_MODE, DEFAULT_SEED, Style, Theme
 
@@ -107,7 +112,7 @@ def bootstrap_assets(
     )
     assets.load_styles_from_dir()
 
-    # 6. Setup default Theme
+    # 7. Setup default Theme
     if Theme.shared is None:
         Theme.shared = Theme(seed=DEFAULT_SEED, mode=DEFAULT_MODE, name='default')
     assets.theme = Theme.shared
