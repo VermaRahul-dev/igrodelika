@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..context import BundleContext
 from graphic_kit.g3d.m3d.model import Model
-from graphic_kit.textures.texture import Texture
 from graphic_kit.shaders.shader import ShaderAsset
+from graphic_kit.textures.texture import Texture
 
+from ..context import BundleContext
 
 class ModelSectionHandler:
     """Parses 'model' or 'models' section into Model assets with skin & animations3d."""
@@ -48,7 +48,6 @@ class ModelSectionHandler:
 
         return out
 
-
     def _build_model(
         self,
         name: str,
@@ -58,12 +57,15 @@ class ModelSectionHandler:
         side_shaders: dict[str, ShaderAsset],
         side_anims3d: dict[str, Any],
     ) -> Model:
+        if ctx.media is None:
+            raise RuntimeError('MediaAssetIO is required on BundleContext for ModelSectionHandler.')
+
         mesh_ref = str(cfg.get('mesh') or cfg.get('source') or name).strip()
         flip_v = bool(cfg.get('flip_v', True))
         auto_bounds = bool(cfg.get('auto_bounds', True))
         load_lods = bool(cfg.get('load_lods', True))
 
-        raw_model, _ = ctx.io.load_model(
+        raw_model, _ = ctx.media.load_model(
             mesh_ref,
             flip_v=flip_v,
             auto_bounds=auto_bounds,
@@ -77,8 +79,8 @@ class ModelSectionHandler:
         if skin_ref:
             skin_key = str(skin_ref).strip()
             skin_tex = ctx.resolve_texture(skin_key)
-            if skin_tex is None and ctx.io.textures is not None:
-                skin_tex, _ = ctx.io.load_texture(skin_key)
+            if skin_tex is None and ctx.media.textures is not None:
+                skin_tex, _ = ctx.media.load_texture(skin_key)
                 side_textures[skin_key] = skin_tex
             if skin_tex is not None:
                 for part in model.iter_parts():
@@ -89,7 +91,7 @@ class ModelSectionHandler:
         shader_ref = cfg.get('shader')
         if shader_ref:
             shader_key = str(shader_ref).strip()
-            shader_obj, _ = ctx.io.load_shader(shader_key)
+            shader_obj, _ = ctx.media.load_shader(shader_key)
             side_shaders[shader_key] = shader_obj
             if shader_obj.name and shader_obj.name != shader_key:
                 side_shaders[shader_obj.name] = shader_obj
@@ -121,7 +123,7 @@ class ModelSectionHandler:
                 else:
                     continue
 
-                loaded_clips, _ = ctx.io.load_animation3d(file_ref)
+                loaded_clips, _ = ctx.media.load_animation3d(file_ref)
                 if not loaded_clips:
                     continue
 
@@ -152,7 +154,6 @@ class ModelSectionHandler:
                 model.animations = ordered
 
         return model
-
 
     @staticmethod
     def normalize_root(raw: dict[str, Any]) -> dict[str, Any]:

@@ -6,7 +6,7 @@ import pytest
 
 from game_core.assets.asset_manager import AssetManager
 from game_core.assets.loaders import SoundLoaderA, TextureLoaderA
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 
 
 # ---------------------------------------------------------------------- #
@@ -61,7 +61,7 @@ def env(tmp_path: Path):
         (tmp_path / 'assets' / sub).mkdir(parents=True)
     (tmp_path / 'resources' / 'levels').mkdir(parents=True)
 
-    resolver = AssetPathResolver(project_root=tmp_path)
+    resolver = PathResolver(project_root=tmp_path)
     tex_loader = DummyTextureLoader()
     snd_loader = DummySoundLoader()
     mgr = AssetManager(
@@ -264,7 +264,7 @@ def test_load_sound_localized_and_corrupted(env):
 
 
 def test_asset_manager_without_loaders_does_not_crash(tmp_path: Path):
-    mgr = AssetManager(resolver=AssetPathResolver(project_root=tmp_path))
+    mgr = AssetManager(resolver=PathResolver(project_root=tmp_path))
     assert mgr.load_texture('anything') is None
     assert mgr.load_sound('anything') is None
     assert mgr.load_music('anything') is None

@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import pytest
 
-from asset_kit.io.asset_io import AssetIO
-from asset_kit.io.backends import TextureBackend
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.asset_io import AssetIO
+from io_kit.backends import TextureBackend
+from io_kit.path_resolver import PathResolver
 from graphic_kit.textures.texture import Texture
 
 
@@ -60,7 +60,7 @@ def test_direct_path_io_works_without_resolver(tmp_path: Path):
 
 def test_managed_io_with_resolver_and_codecs(tmp_path: Path):
     (tmp_path / 'assets' / 'levels').mkdir(parents=True)
-    resolver = AssetPathResolver(project_root=tmp_path)
+    resolver = PathResolver(project_root=tmp_path)
     resolver.prepend_paths(tmp_path)
 
     io = AssetIO(resolver=resolver)

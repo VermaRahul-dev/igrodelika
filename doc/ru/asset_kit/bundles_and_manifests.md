@@ -1,32 +1,33 @@
 # Руководство по загрузчику бандлов (`BundleLoader`)
 
-`BundleLoader` (`asset_kit.bundles`) — расширяемый парсер-оркестратор манифестов ассетов (`.json`, `.yaml` или отступной формат `TextDic` / `IndentedParser`). Он читает конфигурацию через `AssetIO`, создаёт контекст сборки (`BundleContext`) и поочерёдно передаёт секции манифеста зарегистрированным обработчикам (`BundleSectionHandler`) в порядке их приоритета, возвращая нормализованный словарь `{kind: {alias: asset_value}}`. Единственным писателем в `AssetCache` выступает `AssetManager` (через `BundleAssetMixin`).
+`BundleLoader` (`asset_kit.bundles`) — расширяемый парсер-оркестратор манифестов ассетов (`.json` или отступной формат `TextDic` / `IndentedParser`). Он читает конфигурацию через `IOBackend`, создаёт контекст сборки (`BundleContext` с доступом к `io: IOBackend` и `media: MediaAssetIO`) и поочерёдно передаёт секции манифеста зарегистрированным обработчикам (`BundleSectionHandler`) в порядке их приоритета, а затем атомарно записывает результат в `AssetCache` (`load_and_commit` / `parse_and_commit`).
 
 ---
 
 ## 1. Архитектура и расширяемость (Section Handlers)
 
-Логика разбора вынесена в пакет `asset_kit/bundles/` и разделена на независимые stateless-хендлеры (`BundleSectionHandler`), которые возвращают словари готовых объектов и обмениваются состоянием через контекст `BundleContext`:
+Логика разбора вынесена в пакет `asset_kit/bundles/` и разделена на независимые stateless-хендлеры (`BundleSectionHandler`), которые возвращают словари готовых объектов и обмениваются состоянием через `BundleContext`:
 
 | Обработчик | Приоритет (`priority`) | Целевой `kind` | Секции манифеста | Зона ответственности |
 | :--- | :--- | :--- | :--- | :--- |
-| **`TextureSectionHandler`** | `10` | `textures` | `texture`, `atlas`, `textures` | Загрузка базовых текстур, нарезка спрайт-листов на регионы, регистрация имён текстур в `ctx.tex_names` / `ctx.sliced_tex_names`. |
-| **`ShaderSectionHandler`** | `15` | `shaders` | `shader`, `shaders` | Загрузка GLSL-шейдеров (`.shader` или пара `.vert`/`.frag`) и дефолтных `uniform`-параметров в `ShaderAsset`. *(TODO: автоподстановка дефолтного 3D-вершинного шейдера при отсутствии `.vert` для 3D-сцены).* |
+| **`TextureSectionHandler`** | `10` | `textures` | `texture`, `atlas`, `textures` | Загрузка базовых текстур через `ctx.media`, нарезка спрайт-листов на регионы, регистрация имён в `ctx.tex_names` / `ctx.sliced_tex_names`. |
+| **`ShaderSectionHandler`** | `15` | `shaders` | `shader`, `shaders` | Загрузка GLSL-шейдеров (`.shader` или пара `.vert`/`.frag`) и дефолтных `uniform`-параметров в `ShaderAsset`. |
+| **`ObjectTypeSectionHandler`** | `35` | `object_types` | `object_type`, `object_types` | Нормализация декларативных префабов сущностей (`visuals`, `sounds`, `tags`, `props`). |
 | **`ModelSectionHandler`** | `40` | `models` | `model`, `models` | Загрузка 3D-моделей (`.glb` / `.obj`), привязка скинов (`skin`), шейдеров (`shader`) и 3D-анимаций (`animations3d`). |
-| **`AnimationSectionHandler`** | `50` | `animations` | `animations` | Компиляция 2D-анимационных клипов с разрешением кадров через `ctx.resolve_texture` (из текущего бандла или кэша). |
-| **`TilesetSectionHandler`** | `60` | `tilesets` | `tileset`, `tilesets` | Разбор правил и ассетов тайлов; при обнаружении встроенных кадров (`frames`) каскадно компилирует анимационные клипы. |
-| **`MapSectionHandler`** | `70` | `tilemaps` | `map`, `maps`, `tilemap`, `tilemaps` | Разбор конфигураций тайловых карт, слоёв и стартового спавна. |
+| **`AnimationSectionHandler`** | `50` | `animations` | `animations` | Компиляция 2D покадровых и UV-клипов с разрешением кадров через `ctx.resolve_texture`. |
+| **`TilesetSectionHandler`** | `60` | `tilesets` | `tileset`, `tilesets` | Разбор правил и ассетов тайлов; при обнаружении встроенных кадров (`frames` / `uv_size`) каскадно компилирует анимационные клипы. |
+| **`MapSectionHandler`** | `70` | `tilemaps` | `map`, `maps` | Разбор конфигураций тайловых карт, слоёв и стартового спавна. |
 | **`WorldSectionHandler`** | `80` | `worlds` | `world`, `worlds` | Разбор декларативных миров (`.world`: `tile`, `2d`, `3d`), рекурсивное наследование `shared`, разворачивание `object_types` + `spawn` и автоподгрузка тайлсетов, моделей, текстур и анимаций. |
-| **Пользовательские хендлеры** | `100` (по умолчанию) | Задаётся в `kind` | Любые (напр. `audio`, `quests`) | Подключаются через `bundle_loader.register_handler(handler)` для поддержки новых форматов и доменных объектов. |
+| **Пользовательские хендлеры** | `100` (по умолчанию) | Задаётся в `kind` | Любые (напр. `audio`, `quests`) | Подключаются через `assets.bundles.register_handler(handler)` для поддержки новых форматов. |
 
 > **Порядок выполнения и композиция (каскадная обработка):**
 > * **Детерминированный порядок:** благодаря сортировке по `priority` поставщики базовых ресурсов (текстуры с `priority = 10` и шейдеры с `priority = 15`) всегда обрабатываются раньше потребителей (моделей, анимаций, тайлсетов, карт и миров), независимо от порядка секций в исходном файле.
-> * **Композиция и побочные ресурсы:** хендлер может вызывать загрузку зависимых ресурсов и возвращать их в специальных побочных бакетах (`__textures__`, `__shaders__`, `__animations__`, `__animations3d__`, `__tilesets__`, `__models__`), которые `AssetManager` автоматически раскладывает по соответствующим разделам `AssetCache`.
+> * **Композиция и побочные ресурсы:** хендлер может подгружать зависимые ресурсы и возвращать их в специальных побочных бакетах (`__textures__`, `__shaders__`, `__animations__`, `__animations3d__`, `__tilesets__`, `__models__`, `__object_types__`), которые `BundleLoader.commit` автоматически раскладывает по соответствующим разделам `AssetCache`.
 
 ### Единый источник правды для имён и секций манифестов
-Во всех декларативных файлах `asset_kit` (`.world`, `.model`, `.shader`, `.tileset`, `.tilemap` и общих бандлах) действует единое правило именования (дублировать поле `id` внутри файла не нужно):
-- **Одиночный файл или одиночная секция** (`world:`, `model:`, `shader:`, `tileset:`, `tilemap:`, либо плоский файл без корневой обёртки) — идентификатором (`id`) объекта становится **имя файла без расширения (`stem`)** (например, файл `forest.world` регистрируется под ключом `'forest'`).
-- **Множественная секция** (`worlds:`, `models:`, `shaders:`, `tilesets:`, `tilemaps:`) — идентификатором каждого объекта становится **ключ его подсекции** (за исключением зарезервированного ключа `shared`).
+Во всех декларативных файлах `asset_kit` (`.world`, `.model`, `.shader`, `.tileset`, `.tilemap`, `.object` и общих бандлах) действует единое правило именования (дублировать поле `id` внутри файла не нужно):
+- **Одиночный файл или одиночная секция** (`world:`, `model:`, `shader:`, `tileset:`, `map:`, `object_type:`, либо плоский файл без корневой обёртки) — идентификатором (`id`) объекта становится **имя файла без расширения (`stem`)** (например, файл `forest.world` регистрируется под ключом `'forest'`).
+- **Множественная секция** (`worlds:`, `models:`, `shaders:`, `tilesets:`, `maps:`, `object_types:`) — идентификатором каждого объекта становится **ключ его подсекции** (за исключением зарезервированного ключа `shared`).
 
 ---
 
@@ -113,12 +114,12 @@ shared:
             kind: hero
             team: player
             vision_radius: 5
-            assets: { default: knight_idle }
+            visuals: { default: knight_idle }
         skeleton:
             kind: monster
             team: enemy
             blocks_cell: true
-            assets: { default: skeleton_idle }
+            visuals: { default: skeleton_idle }
     layers:
         shared:
             default: 0
@@ -144,29 +145,29 @@ maps:
 
 ---
 
-## 3. Использование через `AssetManager`
+## 3. Использование через `AssetManager` и доменные сторы
 
 ```python
 from pathlib import Path
 from asset_kit.asset_cache import CacheScope
 
-# 1. Загрузка по логическому имени (ищет в textures -> shaders -> animations -> images -> styles -> tilesets -> tilemaps -> models -> worlds)
+# 1. Загрузка по логическому имени (ищет в textures -> shaders -> animations -> images -> styles -> tilesets -> tilemaps -> models -> object_types -> worlds)
 assets.load_bundle('duck_sheet', scope=CacheScope.LOCAL)
 
 # 2. Загрузка общих UI-атласов на всё время работы приложения
 assets.load_bundle('ui_icons', scope=CacheScope.SHARED)
 
-# 3. Загрузка по прямому пути (в обход AssetPathResolver)
+# 3. Загрузка по прямому пути (в обход PathResolver)
 assets.load_bundle(Path('D:/mods/custom_pack/bundle.json'))
 
 # 4. Регистрация кастомного хендлера (например, в bootstrap_assets)
 # assets.bundles.register_handler(QuestSectionHandler())
 
-# 5. Получение ресурсов из загруженного бандла (или одиночных файлов)
+# 5. Получение ресурсов из загруженного бандла (через фасад или напрямую из сторов)
 tex_full = assets.resolve_texture('duck_sheet')             # вся текстура листа
 tex_frame = assets.resolve_texture('duck_fly1')             # регион по короткому имени
 tex_exact = assets.resolve_texture('duck_sheet:duck_fly1')  # регион по полному имени
-shader = assets.load_shader('lit3d')                        # скомпилированный ShaderAsset
+shader = assets.load_shader3d('lit3d')                      # скомпилированный ShaderAsset
 clip = assets.get_animation('duck_fly')                     # 2D-анимационный клип
 tileset = assets.load_tileset('rts_nature')                 # распакованный словарь тайлсета
 map_spec = assets.load_map_spec('archipelago_01')           # распакованный словарь карты
@@ -186,11 +187,22 @@ world_spec = assets.load_world_bundle('dungeon_01')         # нормализо
    * При компиляции клипа `AnimationSectionHandler` ищет кадр через `ctx.resolve_texture(...)` — сначала среди текстур, уже распарсенных в текущем проходе манифеста, а затем в `AssetCache` (read-only).
    * Если в одном манифесте два атласа имеют одинаковый кадр `'idle'`, компилятор выбросит `ValueError` с требованием указать `'sheet_name:idle'`.
    * Если регион найден, кадр компилируется со ссылкой на готовую `Texture` (`{'texture': Texture, 'duration': ...}`); если нет — остаётся строковая ссылка `{'source': ..., 'duration': ...}` для отложенной загрузки.
-4. **Сброс промахов (Miss Invalidation):** если кадр `'duck_fly1'` запрашивали *до* вызова `load_bundle('duck_sheet')`, запись о его отсутствии в `AssetCache` автоматически удалится при загрузке бандла.
+
+## 4. Правила разрешения имён и защита от коллизий
+
+1. **Двойная регистрация регионов:** каждый нарезанный регион регистрируется под полным именем (`'duck_sheet:duck_fly1'`) и коротким алиасом (`'duck_fly1'`).
+2. **Блокировка неоднозначных коротких алиасов:** если загрузить два атласа (`forest_sheet` и `desert_sheet`), в обоих из которых есть регион `'idle'`:
+   * Короткий алиас `'idle'` **автоматически удаляется и блокируется** в `AssetCache`, чтобы игра случайно не взяла спрайт не из того атласа.
+   * Обращаться к таким кадрам нужно явно: `'forest_sheet:idle'` и `'desert_sheet:idle'`.
+3. **Разрешение кадров внутри анимации:**
+   * При компиляции клипа `AnimationSectionHandler` ищет кадр через `ctx.resolve_texture(...)` — сначала среди текстур, уже распарсенных в текущем проходе манифеста, а затем в `AssetCache` (read-only).
+   * Если в одном манифесте два атласа имеют одинаковый кадр `'idle'`, компилятор выбросит `ValueError` с требованием указать `'sheet_name:idle'`.
+   * Если регион найден, кадр компилируется со ссылкой на готовую `Texture` (`{'texture': Texture, 'duration': ...}`); если нет — остаётся строковая ссылка `{'source': ..., 'duration': ...}` для отложенной загрузки.
+4. **Сброс промахов (Miss Invalidation):** если кадр `'duck_fly1'` запрашивали *до* вызова `load_bundle('duck_sheet')`, запись о его отсутствии в `AssetCache` (negative cache) автоматически удаляется при коммите бандла.
 
 ---
 
 ## 5. Жизненный цикл и перезагрузка
 
-* **Повторный вызов `load_bundle('duck_sheet')`:** файл манифеста не читается заново с диска (история загруженных манифестов кэшируется внутри `BundleLoader`), а `AssetManager` (через `BundleAssetMixin`) возвращает записи из `AssetCache`. Чтобы перечитать файл с диска заново, передайте `force=True`.
-* **Выгрузка уровня (`assets.unload_level()`):** очищает историю манифестов в `BundleLoader` и удаляет все `LOCAL`-записи (базовые текстуры, регионы, клипы, тайлсеты, карты, модели и миры уровня) из `AssetCache`, оставляя `SHARED`-бандлы нетронутыми.
+* **Повторный вызов `load_bundle('duck_sheet')`:** файл манифеста не читается заново с диска (история загруженных манифестов кэшируется внутри `BundleLoader`), а `AssetCache` возвращает уже закэшированные записи. Чтобы перечитать файл с диска заново, передайте `force=True`.
+* **Выгрузка уровня (`assets.unload_level()`):** очищает историю манифестов в `BundleLoader` и удаляет все `LOCAL`-записи (базовые текстуры, регионы, клипы, тайлсеты, карты, модели, префабы и миры уровня) из `AssetCache`, оставляя `SHARED`-бандлы нетронутыми.

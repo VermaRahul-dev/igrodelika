@@ -18,7 +18,7 @@ from asset_kit.bundles.handlers import (
     TilesetSectionHandler,
     WorldSectionHandler,
 )
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def bundle_env(tmp_path: Path):
     for kind in ('textures', 'worlds', 'models', 'shaders', 'tilesets', 'tilemaps', 'animations'):
         (assets_root / kind).mkdir(parents=True)
 
-    resolver = AssetPathResolver(roots=[assets_root], project_root=tmp_path)
+    resolver = PathResolver(roots=[assets_root], project_root=tmp_path)
     mgr = AssetManager(resolver=resolver)
     return mgr, assets_root
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..context import BundleContext
 from graphic_kit.shaders.shader import ShaderAsset
 
+from ..context import BundleContext
 
 class ShaderSectionHandler:
     priority: int = 15
@@ -44,16 +44,19 @@ class ShaderSectionHandler:
 
     @staticmethod
     def _load_entry(alias: str, entry: Any, ctx: BundleContext) -> ShaderAsset | None:
+        if ctx.media is None:
+            raise RuntimeError('MediaAssetIO is required on BundleContext for ShaderSectionHandler.')
+
         if isinstance(entry, str):
             target = entry.strip()
             if not target:
                 return None
-            shader, _ = ctx.io.load_shader(target)
+            shader, _ = ctx.media.load_shader(target)
             return shader
 
         if isinstance(entry, dict):
             target = str(entry.get('source') or entry.get('file') or entry.get('shader') or alias).strip()
-            shader, _ = ctx.io.load_shader(target)
+            shader, _ = ctx.media.load_shader(target)
             raw_uniforms = entry.get('uniforms')
             if isinstance(raw_uniforms, dict) and raw_uniforms:
                 shader = shader.clone(uniforms={**shader.uniforms, **raw_uniforms})

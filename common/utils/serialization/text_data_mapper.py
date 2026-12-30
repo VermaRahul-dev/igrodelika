@@ -6,8 +6,8 @@ from .dic_2_object import Dic2Object
 from .object_2_dic import Object2Dic
 from .schema_generator import SchemaGenerator
 from .text_data_load_adapter import TextDataLoadAdapter
-from asset_kit.io.text_dic_loader import TextDicLoader
-from ....asset_kit.io.text_dic_saver import TextDicSaver
+from io_kit.text.text_dic_loader import TextDicLoader
+from ....io_kit.text.text_dic_saver import TextDicSaver
 
 logger = logging.getLogger(__name__)
 

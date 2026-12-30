@@ -1,6 +1,6 @@
 # Руководство по инициализации и сборке приложения (`bootstrap.py`)
 
-`bootstrap.py` — единая точка сборки (Composition Root) проекта. Модуль связывает платформенно-независимое ядро `asset_kit` с драйверами конкретного движка (Kivy, Headless/тесты или другой рендерер), настраивает приоритет папок запускаемого приложения и подключает кодеки для тем, стилей и меню.
+`bootstrap.py` — единая точка сборки (Composition Root) проекта. Модуль связывает платформенно-независимое ядро `asset_kit` с драйверами конкретного движка (Kivy, Headless/тесты или другой рендерер), настраивает приоритет папок запускаемого приложения и подключает кодеки для тем, стилей и меню, а также процедурные генераторы из `graphic_kit`.
 
 ---
 
@@ -28,61 +28,53 @@
 
 В точках входа UI (например, при создании базового `App` или экрана) достаточно вызвать `get_assets()`:
 
-```python
-from bootstrap import get_assets
+    from bootstrap import get_assets
 
-# При первом вызове автоматически:
-# 1. Определит папку демки
-# 2. Подключит Kivy-драйверы и снимет ScreenMetrics
-# 3. Зарегистрирует Theme, Style, MenuParser и загрузит стили
-# 4. Создаст и применит тему по умолчанию
-assets = get_assets()
-```
+    # При первом вызове автоматически:
+    # 1. Определит папку демки
+    # 2. Подключит Kivy-драйверы и снимет ScreenMetrics
+    # 3. Зарегистрирует Theme, Style, MenuParser и загрузит стили
+    # 4. Создаст и применит тему по умолчанию
+    assets = get_assets()
 
 ### Б. Игра с индивидуальными настройками (язык, своя папка)
 
 Если игре нужен фиксированный язык или отключено автоопределение локали, вызовите `bootstrap_assets()` в самом начале `main.py` до запуска UI:
 
-```python
-from bootstrap import bootstrap_assets
-from asset_kit.asset_cache import CacheScope
+    from bootstrap import bootstrap_assets
+    from asset_kit.asset_cache import CacheScope
 
-assets = bootstrap_assets(
-    lang='ru',
-    auto_detect_lang=False,
-)
+    assets = bootstrap_assets(
+        lang='ru',
+        auto_detect_lang=False,
+    )
 
-# Загружаем бандлы игры
-assets.load_bundle('ui_atlas', scope=CacheScope.SHARED)
-assets.load_bundle('level_01', scope=CacheScope.LOCAL)
-```
+    # Загружаем бандлы игры
+    assets.load_bundle('ui_atlas', scope=CacheScope.SHARED)
+    assets.load_bundle('level_01', scope=CacheScope.LOCAL)
 
 ### В. CLI-инструменты и генераторы контента (без окна и UI)
 
-Для скриптов, которые генерируют текстуры (например, 3D-текст или атласы) и сохраняют их на диск, можно отключить применение UI-темы:
+Для скриптов, которые генерируют текстуры и сохраняют их на диск, можно отключить применение UI-темы:
 
-```python
-from pathlib import Path
-from bootstrap import bootstrap_assets
+    from pathlib import Path
+    from bootstrap import bootstrap_assets
 
-assets = bootstrap_assets(backend='kivy', apply_ui_theme=False)
-assets.save_texture(generated_tex, Path('D:/exports/title_3d.png'))
-```
+    assets = bootstrap_assets(backend='kivy', apply_ui_theme=False)
+    assets.save_texture(generated_tex, Path('D:/exports/title_3d.png'))
 
 ### Г. Юнит-тесты (`pytest`) и CI без графического окружения
 
 Для тестирования логики загрузки, кэша, бандлов и локализации используется режим `backend='headless'`:
 
-```python
-from bootstrap import bootstrap_assets
+    from bootstrap import bootstrap_assets
 
-assets = bootstrap_assets(
-    backend='headless',
-    lang='en',
-    auto_detect_lang=False,
-    apply_ui_theme=False,
-)
-```
+    assets = bootstrap_assets(
+        backend='headless',
+        lang='en',
+        auto_detect_lang=False,
+        apply_ui_theme=False,
+    )
 
 ---
 
@@ -90,9 +82,12 @@ assets = bootstrap_assets(
 
 1. **Порядок вызова при кастомной настройке:** чтобы сработала кастомная конфигурация (например, `lang='en'` или `backend='headless'`), `bootstrap_assets(...)` должен быть вызван **раньше**, чем любой другой код успеет дёрнуть `get_assets()`.
 2. **Сброс состояния между тестами:** поскольку `AssetManager.shared` сохраняется на уровне процесса, в фикстурах `pytest` перед запуском нового теста сбрасывайте синглтоны:
-   ```python
-   AssetManager.shared = None
-   AssetPathResolver.shared = None
-   LocalizationStore.shared = None
-   ```
+
+        from asset_kit import AssetManager, LocalizationStore
+        from io_kit.path_resolver import PathResolver
+
+        AssetManager.shared = None
+        PathResolver.shared = None
+        LocalizationStore.shared = None
+
 3. **Подключение нового графического движка:** чтобы перевести проект на другой рендерер (например, Arcade или Raylib), достаточно добавить новую ветку `elif backend == 'arcade':` в `bootstrap_assets()` и передать соответствующие реализации `TextureBackend`, `SoundBackend`, `GlyphBackend` и `FontBackend`. Остальной код игры и UI менять не потребуется.

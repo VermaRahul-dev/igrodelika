@@ -8,22 +8,20 @@
 
 Модуль `visual_compiler.py` намеренно написан как **widget-free** библиотека без привязки к тайловой сетке. Любой визуальный элемент в движке сводится к одному унифицированному плееру — **`CanvasLayerPlayer`** (или стеку плееров `compile_visual_stack`).
 
-```text
-[ Манифесты (.tileset / .world / .ui) ]  и  [ Объекты / Виджет Sprite ]
-                   │
-                   ▼
-     [ AssetManager + Handlers ]
-        • Регистрирует ассеты и анимации в общем реестре
-                   │
-                   ▼
-     [ visual_compiler.py ]  ◄── ЕДИНАЯ ТОЧКА КОМПИЛЯЦИИ
-        • compile_visual_entry() / compile_visual_stack()
-        • Возвращает готовый CanvasLayerPlayer (текстуры, tint, UV, таймеры)
-                   │
-       ┌───────────┼───────────┐
-       ▼           ▼           ▼
-[ TileMapView ] [ Sprite ] [ Другие миры (2D/Физика/UI) ]
-```
+    [ Манифесты (.tileset / .world / .ui) ]  и  [ Объекты / Виджет Sprite ]
+                       │
+                       ▼
+         [ BundleLoader + SectionHandlers ]
+            • Компилирует клипы и записывает в общий AssetCache (TextureStore)
+                       │
+                       ▼
+         [ visual_compiler.py ]  ◄── ЕДИНАЯ ТОЧКА КОМПИЛЯЦИИ
+            • compile_visual_entry() / compile_visual_stack()
+            • Возвращает готовый CanvasLayerPlayer (текстуры, tint, UV, таймеры)
+                       │
+           ┌───────────┼───────────┐
+           ▼           ▼           ▼
+    [ TileMapView ] [ Sprite ] [ Другие миры (2D/Физика/UI) ]
 
 ### Как переиспользовать это в виджете `Sprite` (убираем дублирование)
 Чтобы в виджете `Sprite` не дублировать таймеры кадров, загрузку атласов и расчёт UV-координат:
@@ -56,43 +54,39 @@
 
 Если анимация переиспользуется в разных местах (в нескольких мирах, тайлсетах или в виджете `Sprite`), её объявляют в верхней секции `animations:`:
 
-```text
-animations:
-  # 1. Покадровая анимация (признак — поле frames)
-  explosion:
-    frames: explosion00, explosion01, explosion02, explosion03, explosion04, explosion05, explosion06, explosion07
-    fps: 16
-    loop: false
-    on_complete: hide
+    animations:
+      # 1. Покадровая анимация (признак — поле frames)
+      explosion:
+        frames: explosion00, explosion01, explosion02, explosion03, explosion04, explosion05, explosion06, explosion07
+        fps: 16
+        loop: false
+        on_complete: hide
 
-  # 2. Плавная UV-анимация (признак — поле uv_size + uv_scroll)
-  water_flow:
-    asset: water_tile
-    uv_size: [0.5, 1.0]
-    uv_scroll: [0.2, 0.0]
-    loop: true
+      # 2. Плавная UV-анимация (признак — поле uv_size + uv_scroll)
+      water_flow:
+        asset: water_tile
+        uv_size: [0.5, 1.0]
+        uv_scroll: [0.2, 0.0]
+        loop: true
 
-  # 3. Пошаговая UV-анимация (признак — поле uv_size + uv_step + fps)
-  conveyor_belt:
-    asset: belt_strip
-    uv_size: [0.25, 1.0]
-    uv_step: [0.25, 0.0]
-    fps: 8
-    loop: true
-```
+      # 3. Пошаговая UV-анимация (признак — поле uv_size + uv_step + fps)
+      conveyor_belt:
+        asset: belt_strip
+        uv_size: [0.25, 1.0]
+        uv_step: [0.25, 0.0]
+        fps: 8
+        loop: true
 
 ### Использование по имени (в `.tileset`, в объектах мира или в виджете `Sprite`)
-```text
-# В файле arena_dark.tileset (идентификатор 'arena_dark' берётся из имени файла)
-tileset:
-  tiles:
-    3: { asset: water_flow }       # Ссылка на UV-анимацию по имени
-    4: { asset: conveyor_belt }    # Ссылка на пошаговую UV-анимацию
-```
-```python
-# В любом мире или в виджете Sprite:
-sprite = Sprite(source='water_flow')
-```
+
+    # В файле arena_dark.tileset (идентификатор 'arena_dark' берётся из имени файла)
+    tileset:
+      tiles:
+        3: { asset: water_flow }       # Ссылка на UV-анимацию по имени
+        4: { asset: conveyor_belt }    # Ссылка на пошаговую UV-анимацию
+
+    # В любом мире или в виджете Sprite:
+    sprite = Sprite(source='water_flow')
 
 ---
 
@@ -100,28 +94,26 @@ sprite = Sprite(source='water_flow')
 
 Если анимация нужна только для конкретного тайла и не хочется заводить для неё отдельное имя в `animations:`, оба вида можно вписать прямо в описание тайла:
 
-```text
-tileset:
-  tiles:
-    # Встроенная покадровая анимация
-    2:
-      frames: ['torch_01', 'torch_02', 'torch_03']
-      fps: 10
-      loop: true
+    tileset:
+      tiles:
+        # Встроенная покадровая анимация
+        2:
+          frames: ['torch_01', 'torch_02', 'torch_03']
+          fps: 10
+          loop: true
 
-    # Встроенная UV-анимация
-    3:
-      asset: water_tile
-      uv_size: [0.5, 1.0]
-      uv_scroll: [0.2, 0.0]
-      loop: true
-```
+        # Встроенная UV-анимация
+        3:
+          asset: water_tile
+          uv_size: [0.5, 1.0]
+          uv_scroll: [0.2, 0.0]
+          loop: true
 
 ---
 
 ## 5. Архитектурное правило: кто обрабатывает встроенные анимации
 
-Чтобы `visual_compiler.py` всегда работал с единым реестром клипов `mgr.get_animation(key)`, встроенные описания извлекаются **на этапе парсинга манифеста**:
+Чтобы `visual_compiler.py` всегда работал с единым реестром клипов (`assets.get_animation(key)` / `assets.textures.get_animation(key)`), встроенные описания извлекаются **на этапе парсинга манифеста**:
 
-* **В секции `tileset:`** этим занимается **`TilesetSectionHandler`**: при встрече тайла с полем `frames` **или** `uv_size` он автоматически вызывает `AnimationSectionHandler.compile_clip(...)`, регистрирует сгенерированный клип в `__animations__` (под служебным именем `tile_anim:{ts_id}:{tid}`) и подменяет описание тайла на ссылку `{ asset: 'tile_anim:...' }`.
+* **В секции `tileset:`** этим занимается **`TilesetSectionHandler`**: при встрече тайла с полем `frames` **или** `uv_size` он автоматически вызывает `AnimationSectionHandler._compile_clip(...)`, возвращает сгенерированный клип в `__animations__` (под служебным именем `tile_anim:{ts_id}:{tid}`), откуда `BundleLoader.commit` записывает его в `AssetCache`, а описание тайла получает ссылку `animation: 'tile_anim:...'`.
 * **Если в будущем понадобится inline-анимация в других секциях манифеста** (например, внутри `maps:`, `objects:` или `ui:`), потребуется дописать точно такой же перехват полей `frames` / `uv_size` в **соответствующем обработчике этой секции**. Сам `visual_compiler.py`, `TileMapView` и виджет `Sprite` при этом менять не придётся.

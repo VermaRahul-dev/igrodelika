@@ -5,7 +5,8 @@ import sys
 
 from di.engine import Engine
 from asset_kit.manager.asset_manager import AssetManager
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.io_backend import IOBackend
+from io_kit.path_resolver import PathResolver
 
 
 def _detect_app_dir() -> Path:
@@ -36,7 +37,7 @@ def bootstrap_assets(
     resolved_app_dir = Path(app_dir).resolve() if app_dir is not None else _detect_app_dir()
 
     # 1. Configure search paths first: app-local -> project-wide -> ui-bundled
-    resolver = AssetPathResolver(project_root=project_root, lang=lang)
+    resolver = PathResolver(project_root=project_root, lang=lang)
     resolver.prepend_paths(project_root)
     if resolved_app_dir != project_root:
         resolver.prepend_paths(resolved_app_dir)
@@ -49,17 +50,20 @@ def bootstrap_assets(
             paths.append(ui_sub)
         resolver.set_paths(kind, paths)
 
-    # 2. Select backend drivers using the configured resolver
-    # 2. Select backend drivers using the configured resolver
+    # 2. Initialize unified IOBackend and register it in Engine
+    io = IOBackend(resolver=resolver)
+    Engine.io = io
+
+    # 3. Select backend drivers using the configured IOBackend
     if backend == 'kivy':
         from backend.kivy import get_kivy_engine
         from backend.kivy.metrics_adapter import sync_kivy_metrics
         from backend.kivy.kivy_gl_caps import detect_and_store_kivy_gl
 
-        mdi_path = resolver.find('fonts', 'materialdesignicons-webfont.ttf')
+        mdi_path = io.find('materialdesignicons-webfont.ttf', kind='fonts')
         get_kivy_engine(mdi_font_path=mdi_path)
         metrics = sync_kivy_metrics()
-        detect_and_store_kivy_gl() 
+        detect_and_store_kivy_gl()
 
         tex_b = Engine.textures
         snd_b = Engine.sounds
@@ -72,9 +76,9 @@ def bootstrap_assets(
         metrics = ScreenMetrics()
         tex_b = snd_b = glyph_b = font_b = None
 
-    # 3. Create unified AssetManager
+    # 4. Create unified AssetManager on top of IOBackend
     assets = AssetManager(
-        resolver=resolver,
+        io=io,
         metrics=metrics,
         texture_backend=tex_b,
         sound_backend=snd_b,
@@ -84,7 +88,7 @@ def bootstrap_assets(
         auto_detect_lang=auto_detect_lang,
     )
 
-    # 4. Wire domain codecs & UI styles
+    # 5. Wire domain codecs & UI styles
     from asset_kit.menu_parser import MenuParser
     from ui_kit.assets import DEFAULT_MODE, DEFAULT_SEED, Style, Theme
 
@@ -103,7 +107,7 @@ def bootstrap_assets(
     )
     assets.load_styles_from_dir()
 
-    # 5. Setup default Theme
+    # 6. Setup default Theme
     if Theme.shared is None:
         Theme.shared = Theme(seed=DEFAULT_SEED, mode=DEFAULT_MODE, name='default')
     assets.theme = Theme.shared

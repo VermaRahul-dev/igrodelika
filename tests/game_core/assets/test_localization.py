@@ -14,7 +14,7 @@ from asset_kit.localization import (
     _n,
     get_plural_category,
 )
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def l10n_env(tmp_path: Path):
     (tmp_path / 'assets' / 'lang' / 'en').mkdir(parents=True)
     (tmp_path / 'assets' / 'lang' / 'ru').mkdir(parents=True)
 
-    resolver = AssetPathResolver(project_root=tmp_path)
+    resolver = PathResolver(project_root=tmp_path)
     mgr = AssetManager(resolver=resolver, lang='ru', fallback_lang='en')
     return tmp_path, mgr
 
@@ -218,7 +218,7 @@ def ui_l10n_env(tmp_path: Path):
     )
 
     prev_shared = UIAssetManager.shared
-    resolver = AssetPathResolver(project_root=tmp_path)
+    resolver = PathResolver(project_root=tmp_path)
     mgr = UIAssetManager(resolver=resolver, lang='ru')
     UIAssetManager.shared = mgr
     mgr.load_lang('ui')

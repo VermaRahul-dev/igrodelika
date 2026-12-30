@@ -4,9 +4,9 @@ from __future__ import annotations
 from .asset_cache import AssetCache, CacheScope
 from .asset_entry import AssetEntry, AssetOrigin
 from .manager.asset_manager import AssetManager
-from .io.asset_io import AssetIO
+from io_kit.asset_io import AssetIO
 from .localization import LocalizationStore
-from .path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 from .screen_metrics import ScreenMetrics
 from graphic_kit.textures.texture import Texture
 
@@ -17,7 +17,7 @@ __all__ = [
     'CacheScope',
     'AssetEntry',
     'AssetOrigin',
-    'AssetPathResolver',
+    'PathResolver',
     'LocalizationStore',
     'ScreenMetrics',
     'Texture',

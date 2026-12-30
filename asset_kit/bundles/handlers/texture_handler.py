@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..context import BundleContext
 from graphic_kit.textures.texture import Texture
 
+from ..context import BundleContext
 
 class TextureSectionHandler:
     """Parses 'texture', 'atlas', and 'textures' sections without writing to cache."""
@@ -59,17 +59,20 @@ class TextureSectionHandler:
                 out[src] = existing
                 return existing
 
+        if ctx.media is None:
+            raise RuntimeError('MediaAssetIO is required on BundleContext for TextureSectionHandler.')
+
         tex: Texture | None = None
         resolved_path: Path | None = None
 
         src_path = Path(src)
         if src_path.is_file():
-            tex, resolved_path = ctx.io.load_texture(src_path)
-        elif ctx.io.resolver is not None:
+            tex, resolved_path = ctx.media.load_texture(src_path)
+        else:
             for kind in ('textures', 'images', 'icons'):
-                found = ctx.io.resolver.find(kind, src)
+                found = ctx.io.find(src, kind=kind)
                 if found is not None:
-                    tex, resolved_path = ctx.io.load_texture(found)
+                    tex, resolved_path = ctx.media.load_texture(found)
                     break
 
         if tex is None or resolved_path is None:
@@ -118,23 +121,22 @@ class TextureSectionHandler:
         tex_name = str(entry.get('name') or Path(src).stem or fallback_name).strip()
         base_tex = self._load_base_texture(src, tex_name, ctx, out)
         wrap_mode = entry.get('wrap')
-        
+
         if wrap_mode:
             base_tex.set_wrap(str(wrap_mode))
-
 
         has_regions = 'regions' in entry or 'frames' in entry or 'frame_size' in entry
         if not has_regions:
             return (tex_name, False)
 
-        if ctx.io.textures is None:
-            raise RuntimeError('TextureBackend is not configured on AssetIO.')
+        if ctx.media is None or ctx.media.textures is None:
+            raise RuntimeError('TextureBackend is not configured on MediaAssetIO.')
 
         origin = str(entry.get('origin', 'top_left')).strip().lower()
         def_w, def_h = self._parse_frame_size(entry.get('frame_size'))
 
         def _slice(x: int, y: int, w: int, h: int, rname: str) -> Texture:
-            reg = ctx.io.textures.get_sub_region(
+            reg = ctx.media.textures.get_sub_region(
                 base_tex, x, y, w, h, origin=origin, name=f'{tex_name}:{rname}'
             )
             if reg is None:

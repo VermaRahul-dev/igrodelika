@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .io.text_asset_io import TextAssetIO
+from io_kit.text.text_io import TextAssetIO
 
 _MENU_EXTS = ('.json', '.txt', '.menu')
 

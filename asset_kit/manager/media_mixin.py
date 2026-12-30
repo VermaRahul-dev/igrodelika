@@ -5,16 +5,16 @@ from pathlib import Path
 import re
 from typing import Any
 
-from ..asset_cache import CacheScope
-from ..asset_entry import AssetEntry, AssetOrigin
 from graphic_kit.g3d.m3d.model import Model
 from graphic_kit.shaders.shader import ShaderAsset
-from sound_kit.sound_pool import SoundPool
 from graphic_kit.textures.texture import Texture
+from sound_kit.sound_pool import SoundPool
+
+from ..asset_cache import CacheScope
+from ..asset_entry import AssetEntry, AssetOrigin
 from ._protocol import AssetManagerProtocol
 
 _MDI_BARE_NAME_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9-]*$')
-
 
 class MediaAssetsMixin:
     """Textures, MDI glyphs, models, 3D animations, shaders, audio and tilemaps."""
@@ -37,9 +37,9 @@ class MediaAssetsMixin:
         new_path: Path,
         scope: CacheScope,
     ) -> None:
-        if self.io.textures is None:
+        if self.media.textures is None:
             return
-        tex, _ = self.io.load_texture(new_path)
+        tex, _ = self.media.load_texture(new_path)
         tex = tex.clone(name=entry.primary_name)
         self.cache.put(
             AssetEntry(
@@ -59,9 +59,9 @@ class MediaAssetsMixin:
         new_path: Path,
         scope: CacheScope,
     ) -> None:
-        if self.io.sounds is None:
+        if self.media.sounds is None:
             return
-        snd, _ = self.io.load_sound(new_path, streaming=(entry.kind == 'music'))
+        snd, _ = self.media.load_sound(new_path, streaming=(entry.kind == 'music'))
         self.cache.put(
             AssetEntry(
                 kind=entry.kind,
@@ -96,7 +96,7 @@ class MediaAssetsMixin:
             if cached is not None:
                 return cached.value
 
-        model, resolved_path = self.io.load_model(
+        model, resolved_path = self.media.load_model(
             target,
             flip_v=flip_v,
             auto_bounds=auto_bounds,
@@ -133,7 +133,7 @@ class MediaAssetsMixin:
             if cached is not None:
                 return cached.value
 
-        clips, resolved_path = self.io.load_animation3d(target)
+        clips, resolved_path = self.media.load_animation3d(target)
 
         aliases = tuple(dict.fromkeys((key, resolved_path.stem, str(resolved_path))))
         self.cache.put(
@@ -162,7 +162,7 @@ class MediaAssetsMixin:
             if cached is not None:
                 return cached.value
 
-        shader, resolved_path = self.io.load_shader(target)
+        shader, resolved_path = self.media.load_shader(target)
         aliases = tuple(dict.fromkeys((key, shader.name, resolved_path.stem, str(resolved_path))))
         self.cache.put(
             AssetEntry(
@@ -189,7 +189,7 @@ class MediaAssetsMixin:
         scope: CacheScope = CacheScope.LOCAL,
         force: bool = False,
     ) -> Any:
-        if self.io.sounds is None:
+        if self.media.sounds is None:
             return None
 
         key = str(target).strip()
@@ -201,7 +201,7 @@ class MediaAssetsMixin:
                 return None
 
         try:
-            snd, resolved_path = self.io.load_sound(target, kind=kind, streaming=streaming)
+            snd, resolved_path = self.media.load_sound(target, kind=kind, streaming=streaming)
         except Exception:
             self.cache.mark_missed(kind, key)
             return None
@@ -237,7 +237,7 @@ class MediaAssetsMixin:
         scope: CacheScope = CacheScope.LOCAL,
         force: bool = False,
     ) -> SoundPool:
-        if self.io.sounds is None:
+        if self.media.sounds is None:
             return SoundPool([], volume=volume)
 
         count = max(1, int(channels))
@@ -258,7 +258,7 @@ class MediaAssetsMixin:
 
         try:
             for _ in range(count):
-                snd, resolved_path = self.io.load_sound(target, kind=kind, streaming=False)
+                snd, resolved_path = self.media.load_sound(target, kind=kind, streaming=False)
                 if snd is not None:
                     instances.append(snd)
         except Exception:
@@ -320,7 +320,7 @@ class MediaAssetsMixin:
             if self.cache.is_missed('textures', canonical):
                 return None
 
-        tex = self.io.render_glyph(clean_name, px_size)
+        tex = self.media.render_glyph(clean_name, px_size)
         if tex is None:
             self.cache.mark_missed('textures', canonical)
             return None
@@ -365,13 +365,13 @@ class MediaAssetsMixin:
                 self.cache.mark_missed('textures', key)
             return tex
 
-        if self.io.textures is not None:
+        if self.media.textures is not None:
             resolved: Path | None = None
             if isinstance(target, Path):
                 resolved = target if target.is_file() else None
             else:
                 for kind in kinds:
-                    resolved = self.resolver.find(kind, key)
+                    resolved = self.io.find(key, kind=kind)
                     if resolved is not None:
                         break
 
@@ -383,7 +383,7 @@ class MediaAssetsMixin:
                         return existing.value
 
                 try:
-                    tex, _ = self.io.load_texture(resolved)
+                    tex, _ = self.media.load_texture(resolved)
                 except Exception:
                     self.cache.mark_missed('textures', key)
                     return None
@@ -435,10 +435,10 @@ class MediaAssetsMixin:
                 return cached_rect.value
 
             base_tex = self.load_texture(src, scope=scope)
-            if base_tex is None or self.io.textures is None:
+            if base_tex is None or self.media.textures is None:
                 return None
 
-            sub_tex = self.io.textures.get_sub_region(
+            sub_tex = self.media.textures.get_sub_region(
                 base_tex, rx, ry, rw, rh, origin=norm_origin, name=rect_key
             )
             if sub_tex is not None:
@@ -456,6 +456,7 @@ class MediaAssetsMixin:
 
         return self.load_texture(src, scope=scope)
 
+
     def resolve_visual(
         self: AssetManagerProtocol,
         src: str | Path,
@@ -470,7 +471,7 @@ class MediaAssetsMixin:
         if key:
             if not key.startswith('mdi:') and preferred_size and _MDI_BARE_NAME_RE.fullmatch(key):
                 has_file = any(
-                    self.resolver.find(k, key) is not None
+                    self.io.find(key, kind=k) is not None
                     for k in ('icons', 'textures', 'images')
                 )
                 if not has_file:
@@ -527,7 +528,7 @@ class MediaAssetsMixin:
         kind: str = 'textures',
         fmt: str = 'png',
     ) -> Path:
-        return self.io.save_texture(texture, target, kind=kind, fmt=fmt)
+        return self.media.save_texture(texture, target, kind=kind, fmt=fmt)
 
     def get_region(self: AssetManagerProtocol, ref: str) -> Texture | None:
         cached = self.cache.get('textures', str(ref).strip())
@@ -559,7 +560,8 @@ class MediaAssetsMixin:
             if cached is not None and isinstance(cached.value, dict):
                 return cached.value.get('tileset', cached.value)
 
-        raw, resolved_path = self.io.load_object(name, kind='tilesets')
+        resolved_path = self.io.resolve(name, kind='tilesets')
+        raw = self.io.load(resolved_path, kind='tilesets')
         data = raw.get('tileset', raw) if isinstance(raw, dict) else {}
 
         aliases = tuple(dict.fromkeys((key, resolved_path.stem, str(resolved_path))))
@@ -588,7 +590,8 @@ class MediaAssetsMixin:
             if cached is not None and isinstance(cached.value, dict):
                 return cached.value.get('map', cached.value)
 
-        raw, resolved_path = self.io.load_object(name, kind='tilemaps')
+        resolved_path = self.io.resolve(name, kind='tilemaps')
+        raw = self.io.load(resolved_path, kind='tilemaps')
         data = raw.get('map', raw) if isinstance(raw, dict) else {}
 
         aliases = tuple(dict.fromkeys((key, resolved_path.stem, str(resolved_path))))

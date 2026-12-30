@@ -1,14 +1,12 @@
-#asset_kit/bundles/handlers/world_handler.py
 from __future__ import annotations
 
-from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from ..context import BundleContext
 from .model_handler import ModelSectionHandler
-from .tilemap_handler import TilesetSectionHandler
 from .object_type_handler import ObjectTypeSectionHandler
+from .tilemap_handler import TilesetSectionHandler
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Recursively merge `override` on top of `base` without mutating inputs."""
@@ -29,7 +27,6 @@ class WorldSectionHandler:
     kind: str = 'worlds'
 
     _ROOT_HINT_KEYS: tuple[str, ...] = ('rows', 'cols', 'layers')
-
 
     def normalize_root(self, raw: dict[str, Any]) -> dict[str, Any]:
         """Wrap flat world manifests into `{'world': ...}` preserving top-level `shared` and object types."""
@@ -110,7 +107,6 @@ class WorldSectionHandler:
     def can_handle(self, section_key: str) -> bool:
         return section_key in ('world', 'worlds')
 
-
     @classmethod
     def _apply_world_shared(
         cls,
@@ -160,7 +156,6 @@ class WorldSectionHandler:
 
         return spec
 
-
     @staticmethod
     def _resolve_object_types_on_target(
         target: dict[str, Any],
@@ -203,7 +198,7 @@ class WorldSectionHandler:
                     catalog[name] = side_object_types[name]
                     continue
                 file_target = f'{name}.object' if not Path(name).suffix else name
-                raw_dict, _ = ctx.io.load_dict(file_target, kind='object_types')
+                raw_dict = ctx.io.load(file_target, kind='object_types', as_type=dict)
                 section = (
                     'object_type'
                     if 'object_type' in raw_dict
@@ -304,7 +299,7 @@ class WorldSectionHandler:
                     resolved_ts[name] = side_tilesets[name]
                     continue
                 file_target = f'{name}.tileset' if not Path(name).suffix else name
-                raw_dict, _ = ctx.io.load_dict(file_target, kind='tilesets')
+                raw_dict = ctx.io.load(file_target, kind='tilesets', as_type=dict)
                 section = (
                     'tileset'
                     if 'tileset' in raw_dict
@@ -351,7 +346,7 @@ class WorldSectionHandler:
                     if not name:
                         continue
                     target = f'{name}.model' if not Path(name).suffix else name
-                    raw_dict, _ = ctx.io.load_dict(target, kind='models')
+                    raw_dict = ctx.io.load(target, kind='models', as_type=dict)
                     payload = raw_dict.get('model', raw_dict)
                     parsed = m_handler.handle('model', payload, ctx)
                     self._collect_model_parsed(parsed, resolved_models, side_models, side_textures, side_anims3d)
@@ -393,7 +388,6 @@ class WorldSectionHandler:
                 tex = ctx.resolve_texture(tex_ref.strip())
                 if tex is not None:
                     obj['_resolved_texture'] = tex
-
 
     @staticmethod
     def _expand_spawns(target: dict[str, Any], inherited_types: dict[str, Any] | None = None) -> None:

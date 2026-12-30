@@ -8,7 +8,6 @@ from ..asset_cache import CacheScope
 from ..asset_entry import AssetEntry, AssetOrigin
 from ._protocol import AssetManagerProtocol
 
-
 class UIAssetsMixin:
     """Themes, UI styles, menubars, menus and fonts management."""
 
@@ -61,7 +60,7 @@ class UIAssetsMixin:
     ) -> list[str]:
         from ..menu_parser import MenuParser
 
-        data, _ = self.io.load_dict(path_or_name, kind='menus')
+        data = self.io.load(path_or_name, kind='menus', as_type=dict)
         loaded: list[str] = []
         for name, value in data.items():
             if not isinstance(value, dict):
@@ -128,6 +127,7 @@ class UIAssetsMixin:
 
     def invalidate_menu(self: AssetManagerProtocol, name: str | None = None) -> None:
         self._evict_kind('menus', name)
+
     # ------------------------------------------------------------------ #
     #  Themes
     # ------------------------------------------------------------------ #
@@ -198,7 +198,8 @@ class UIAssetsMixin:
     # ------------------------------------------------------------------ #
 
     def load_styles_from_file(self: AssetManagerProtocol, path_or_name: str | Path) -> list[str]:
-        data, path = self.io.load_dict(path_or_name, kind='styles')
+        path = self.io.resolve(path_or_name, kind='styles')
+        data = self.io.load(path, kind='styles', as_type=dict)
         if self._style_applier is not None:
             self._style_applier(data)
         self._cache_style_rules(data, source_path=path)
@@ -218,7 +219,7 @@ class UIAssetsMixin:
             for file_path in sorted(folder.iterdir()):
                 if file_path.is_file() and file_path.suffix.lower() in exts:
                     try:
-                        data, _ = self.io.load_dict(file_path)
+                        data = self.io.load(file_path, as_type=dict)
                         if self._style_applier is not None:
                             self._style_applier(data)
                         self._cache_style_rules(data, source_path=file_path)
@@ -239,7 +240,7 @@ class UIAssetsMixin:
         fmt: str = 'style',
     ) -> Path:
         target: str | Path = Path(path) if path is not None else name
-        saved_path = self.io.save_dict({name: rules}, target, kind='styles', fmt=fmt)
+        saved_path = self.io.save({name: rules}, target, kind='styles', fmt=fmt)
         if self._style_applier is not None:
             self._style_applier({name: rules})
         self._cache_style_rules({name: rules}, source_path=saved_path)
@@ -250,7 +251,7 @@ class UIAssetsMixin:
         data: dict[str, dict[str, Any]],
         path: str | Path,
     ) -> Path:
-        saved_path = self.io.save_dict(data, Path(path))
+        saved_path = self.io.save(data, Path(path))
         if self._style_applier is not None:
             self._style_applier(data)
         self._cache_style_rules(data, source_path=saved_path)

@@ -4,17 +4,17 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from font_kit.glyph_backend import GlyphBackend
+from graphic_kit.textures.texture_backend import TextureBackend
+from io_kit.io_backend import IOBackend
+from io_kit.path_resolver import PathResolver
+from sound_kit.sound_backend import SoundBackend
+
 from ..asset_cache import AssetCache, CacheScope
 from ..asset_entry import AssetEntry, AssetOrigin
 from ..bundles.loader import BundleLoader
-from ..io.asset_io import AssetIO
-from graphic_kit.textures.texture_backend import TextureBackend
-from sound_kit.sound_backend import SoundBackend
-from font_kit.font_backend import FontBackend
-from font_kit.glyph_backend import GlyphBackend
-
+from ..io.media_asset_io import MediaAssetIO
 from ..localization import LocalizationStore
-from ..path_resolver import AssetPathResolver
 from ..screen_metrics import ScreenMetrics
 from ._protocol import ReloadHandler
 
@@ -25,8 +25,8 @@ class BaseAssetManager:
     shared: Any = None
     _default_factory: Callable[[], Any] | None = None
 
-    DEFAULT_ROOTS: tuple[str, ...] = AssetPathResolver.DEFAULT_ROOTS
-    EXTS_BY_KIND: dict[str, tuple[str, ...]] = AssetPathResolver.EXTS_BY_KIND
+    DEFAULT_ROOTS: tuple[str, ...] = PathResolver.DEFAULT_ROOTS
+    EXTS_BY_KIND: dict[str, tuple[str, ...]] = PathResolver.EXTS_BY_KIND
 
     @classmethod
     def set_default_factory(cls, factory: Callable[[], Any]) -> None:
@@ -49,14 +49,14 @@ class BaseAssetManager:
         roots: Iterable[str | Path] | None = None,
         extra_paths: dict[str, Iterable[str | Path]] | None = None,
         *,
-        resolver: AssetPathResolver | None = None,
-        io: AssetIO | None = None,
+        resolver: PathResolver | None = None,
+        io: IOBackend | None = None,
+        media: MediaAssetIO | None = None,
         cache: AssetCache | None = None,
         metrics: ScreenMetrics | None = None,
         texture_backend: TextureBackend | None = None,
         sound_backend: SoundBackend | None = None,
         glyph_backend: GlyphBackend | None = None,
-        font_backend: FontBackend | None = None,
         theme_paths: Iterable[str | Path] | None = None,
         style_paths: Iterable[str | Path] | None = None,
         menu_paths: Iterable[str | Path] | None = None,
@@ -69,23 +69,40 @@ class BaseAssetManager:
         self.metrics = metrics or ScreenMetrics.shared or ScreenMetrics()
         ScreenMetrics.shared = self.metrics
 
-        self.metrics = metrics if metrics is not None else ScreenMetrics()
-        ScreenMetrics.shared = self.metrics
-
         auto_screen, auto_density = self.metrics.detect_qualifiers()
         if screen is None:
             screen = auto_screen
         if density is None:
             density = auto_density
 
-        self.resolver = resolver or AssetPathResolver(
-            roots=roots,
-            extra_paths=extra_paths,
-            lang=lang,
-            screen=screen,
-            density=density,
-        )
-        AssetPathResolver.shared = self.resolver
+        if io is None:
+            from di.engine import Engine
+            io = getattr(Engine, 'io', None)
+
+        resolved_resolver = resolver or (io.resolver if io is not None else None)
+        if resolved_resolver is None:
+            resolved_resolver = PathResolver(
+                roots=roots,
+                extra_paths=extra_paths,
+                lang=lang,
+                screen=screen,
+                density=density,
+            )
+        else:
+            if lang is not None:
+                resolved_resolver.lang = lang
+            resolved_resolver.screen = screen
+            resolved_resolver.density = density
+
+        PathResolver.shared = resolved_resolver
+
+        if io is None:
+            io = IOBackend(resolver=resolved_resolver)
+        elif io.resolver is None:
+            io.resolver = resolved_resolver
+
+        self.io: IOBackend = io
+        self.resolver: PathResolver = resolved_resolver
 
         if theme_paths is not None:
             self.resolver.set_paths('themes', theme_paths)
@@ -94,22 +111,19 @@ class BaseAssetManager:
         if menu_paths is not None:
             self.resolver.set_paths('menus', menu_paths)
 
-        self.io = io or AssetIO(
-            resolver=self.resolver,
+        self.media = media or MediaAssetIO(
+            io=self.io,
             texture_backend=texture_backend,
             sound_backend=sound_backend,
             glyph_backend=glyph_backend,
-            font_backend=font_backend,
         )
-        if self.io.resolver is None:
-            self.io.resolver = self.resolver
 
         self.cache = cache or AssetCache()
         self.bundles = BundleLoader(io=self.io)
         self._reload_handlers: dict[str, ReloadHandler] = {}
 
         self.l10n = LocalizationStore(
-            resolver=self.resolver,
+            io=self.io,
             lang=lang,
             fallback_lang=fallback_lang,
             auto_detect=auto_detect_lang,
@@ -135,7 +149,7 @@ class BaseAssetManager:
         for kind in kinds:
             self._reload_handlers[kind] = handler
 
-        # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
     #  Runtime Context (Lang, Screen, Density, Metrics) & Hot Reload
     # ------------------------------------------------------------------ #
 
@@ -219,7 +233,7 @@ class BaseAssetManager:
                 if handler is None:
                     continue
 
-                new_path = self.resolver.find(entry.kind, entry.primary_name)
+                new_path = self.io.find(entry.primary_name, kind=entry.kind)
                 if new_path is None or new_path == entry.source_path:
                     continue
 
@@ -237,13 +251,13 @@ class BaseAssetManager:
         return self.resolver.get_paths(kind)
 
     def resolve_path(self, kind: str, path_or_name: str | Path) -> Path:
-        return self.resolver.resolve(kind, path_or_name)
+        return self.io.resolve(path_or_name, kind=kind)
 
     def find_path(self, kind: str, path_or_name: str | Path) -> Path | None:
-        return self.resolver.find(kind, path_or_name)
+        return self.io.find(path_or_name, kind=kind)
 
     def list_assets(self, kind: str) -> list[str]:
-        return self.resolver.list_assets(kind)
+        return self.io.list(kind)
 
     def resolve_icon(self, path_or_name: str | Path) -> Path:
         return self.resolve_path('icons', path_or_name)
@@ -293,7 +307,8 @@ class BaseAssetManager:
             if cached is not None:
                 return cached.value
 
-        obj, resolved_path = self.io.load_object(target, kind=kind)
+        resolved_path = self.io.resolve(target, kind=kind)
+        obj = self.io.load(resolved_path, kind=kind)
         aliases = tuple(dict.fromkeys((key, resolved_path.stem, str(resolved_path))))
         self.cache.put(
             AssetEntry(
@@ -315,7 +330,7 @@ class BaseAssetManager:
         kind: str,
         fmt: str = 'json',
     ) -> Path:
-        return self.io.save_object(obj, target, kind=kind, fmt=fmt)
+        return self.io.save(obj, target, kind=kind, fmt=fmt)
 
     # ------------------------------------------------------------------ #
     #  Lifecycle & Eviction

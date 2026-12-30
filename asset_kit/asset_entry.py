@@ -7,7 +7,6 @@ from typing import Any, Generic, TypeVar
 
 T = TypeVar('T')
 
-
 class AssetOrigin(StrEnum):
     """Source or creation method of a cached asset."""
 
@@ -17,13 +16,27 @@ class AssetOrigin(StrEnum):
     CLIP = 'clip'          # Animation clip metadata/frames (e.g. duck, fly_slow)
     PROCEDURAL = 'proc'    # Generated at runtime in code
 
+@dataclass(frozen=True, slots=True)
+class GeneratorSpec:
+    """Recipe describing a procedurally generated asset (algorithm + parameters)."""
+
+    algorithm: str
+    params: dict[str, Any] = field(default_factory=dict)
+    context_sensitive: bool = False
+
+    def cache_key(self) -> str:
+        """Deterministic lookup key for deduplicating identical generator calls."""
+        if not self.params:
+            return f'gen:{self.algorithm}'
+        items = ','.join(f'{k}={self.params[k]!r}' for k in sorted(self.params))
+        return f'gen:{self.algorithm}?{items}'
 
 @dataclass(frozen=True, slots=True)
 class AssetEntry(Generic[T]):
     """Single registry entry stored inside AssetCache.
 
     Attributes:
-        kind: Asset category matching AssetPathResolver
+        kind: Asset category matching PathResolver
               ('textures', 'sfx', 'animations', 'fonts', 'lang', ...).
         origin: How the asset was obtained (AssetOrigin).
         value: The loaded resource instance (Texture, Sound, dict, etc.).
@@ -33,6 +46,8 @@ class AssetEntry(Generic[T]):
         source_path: Physical file path on disk (when origin == AssetOrigin.FILE).
                      Used to detect path changes during runtime context switches
                      or hot-reload checks.
+        generator: Recipe metadata (when origin == AssetOrigin.PROCEDURAL).
+                   Stores algorithm name and parameters used to build the asset.
     """
 
     kind: str
@@ -40,10 +55,11 @@ class AssetEntry(Generic[T]):
     value: T
     aliases: tuple[str, ...] = field(default_factory=tuple)
     source_path: Path | None = None
+    generator: GeneratorSpec | None = None
 
     @property
     def primary_name(self) -> str | None:
-        """Return the canonical asset name for re-resolving via AssetPathResolver."""
+        """Return the canonical asset name for re-resolving via PathResolver."""
         return self.aliases[0] if self.aliases else None
 
     def __repr__(self) -> str:
@@ -55,13 +71,14 @@ class AssetEntry(Generic[T]):
         else:
             val_repr = type(val).__name__
 
+        gen_part = f', generator={self.generator.algorithm!r}' if self.generator is not None else ''
         return (
             f'AssetEntry(kind={self.kind!r}, origin={self.origin.value!r}, '
-            f'value={val_repr}, aliases={self.aliases!r})'
+            f'value={val_repr}, aliases={self.aliases!r}{gen_part})'
         )
-
 
 __all__ = [
     'AssetOrigin',
+    'GeneratorSpec',
     'AssetEntry',
 ]

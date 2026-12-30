@@ -11,7 +11,7 @@ from .schema_generator import SchemaGenerator
 from .text_data_load_adapter import TextDataLoadAdapter
 from .text_data_mapper import TextDataMapper
 
-from ....asset_kit.io.text_dic_saver import TextDicSaver
+from ....io_kit.text.text_dic_saver import TextDicSaver
 
 __all__ = [
     "TextDicSaver",

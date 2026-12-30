@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from asset_kit.manager.asset_manager import AssetManager
-from asset_kit.io.asset_io import AssetIO
+from io_kit.asset_io import AssetIO
 from bootstrap import get_assets
 
 from .assets import (

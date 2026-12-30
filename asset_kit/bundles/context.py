@@ -4,10 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ..asset_cache import CacheScope
-from ..io.asset_io import AssetIO
 from graphic_kit.textures.texture import Texture
+from io_kit.io_backend import IOBackend
 
+from ..asset_cache import CacheScope
+from ..io.media_asset_io import MediaAssetIO
 
 @dataclass
 class BundleParseState:
@@ -16,12 +17,12 @@ class BundleParseState:
     sliced_tex_names: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
-
 @dataclass(frozen=True)
 class BundleContext:
     """Immutable run configuration paired with a mutable parse state accumulator."""
-    io: AssetIO
+    io: IOBackend
     default_name: str
+    media: MediaAssetIO | None = None
     scope: CacheScope = CacheScope.LOCAL
     force: bool = False
     resolve_texture: Callable[[str], Texture | None] = lambda _name: None
@@ -39,7 +40,6 @@ class BundleContext:
     def extra(self) -> dict[str, Any]:
         return self.state.extra
 
-
 class BundleSectionHandler(Protocol):
     """Protocol for stateless manifest section parsers."""
     priority: int
@@ -47,3 +47,9 @@ class BundleSectionHandler(Protocol):
 
     def can_handle(self, section_key: str) -> bool: ...
     def handle(self, section_key: str, value: Any, ctx: BundleContext) -> dict[str, Any]: ...
+
+__all__ = [
+    'BundleContext',
+    'BundleParseState',
+    'BundleSectionHandler',
+]

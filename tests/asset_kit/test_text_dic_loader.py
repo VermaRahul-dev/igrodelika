@@ -2,7 +2,7 @@ import textwrap
 
 import pytest
 from syntax.ast.value_section_nodes import SectionDict, ValueDict
-from asset_kit.io.text_dic_loader import TextDicLoader
+from io_kit.text.text_dic_loader import TextDicLoader
 
 # --------------------------------------------------------------------------- #
 #  Базовые значения

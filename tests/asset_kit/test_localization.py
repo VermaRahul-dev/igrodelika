@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from asset_kit.localization import LocalizationStore, _normalize_lang_code, get_plural_category
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 
 
 def test_normalize_lang_code():
@@ -39,7 +39,7 @@ def test_bundle_loading_fallback_and_live_switch(tmp_path: Path):
         encoding='utf-8',
     )
 
-    resolver = AssetPathResolver(project_root=tmp_path, lang='ru')
+    resolver = PathResolver(project_root=tmp_path, lang='ru')
     resolver.prepend_paths(tmp_path)
     store = LocalizationStore(resolver=resolver, lang='ru', fallback_lang='en', auto_detect=False)
     store.load('ui')

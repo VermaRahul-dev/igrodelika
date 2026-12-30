@@ -12,11 +12,11 @@ import zlib
 import pytest
 
 from asset_kit.manager.asset_manager import AssetManager
-from asset_kit.io.asset_io import AssetIO
-from asset_kit.io.backends import TextureBackend
+from io_kit.asset_io import AssetIO
+from io_kit.backends import TextureBackend
 from asset_kit.localization import LocalizationStore
 from asset_kit.screen_metrics import ScreenMetrics
-from asset_kit.path_resolver import AssetPathResolver
+from io_kit.path_resolver import PathResolver
 from graphic_kit.textures.texture import Texture
 
 
@@ -91,13 +91,13 @@ def _write_solid_png(path: Path, width: int, height: int, rgba: tuple[int, int, 
 def reset_singletons():
     """Ensure clean global state before and after each test."""
     AssetManager.shared = None
-    AssetPathResolver.shared = None
+    PathResolver.shared = None
     AssetIO.shared = None
     LocalizationStore.shared = None
     ScreenMetrics.shared = None
     yield
     AssetManager.shared = None
-    AssetPathResolver.shared = None
+    PathResolver.shared = None
     AssetIO.shared = None
     LocalizationStore.shared = None
     ScreenMetrics.shared = None
@@ -164,7 +164,7 @@ animations:
         encoding="utf-8",
     )
 
-    resolver = AssetPathResolver(project_root=tmp_path)
+    resolver = PathResolver(project_root=tmp_path)
     resolver.prepend_paths(tmp_path)
 
     return AssetManager(

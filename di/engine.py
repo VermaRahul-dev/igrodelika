@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Callable
 from graphic_kit.gl_capabilities import GLCapabilities
 
 if TYPE_CHECKING:
+    from io_kit.io_backend import IOBackend
     from font_kit.font_backend import FontBackend
     from font_kit.glyph_backend import GlyphBackend
     from game_kit.loop.game_loop import GameLoop
@@ -23,5 +24,5 @@ class Engine:
     loop: GameLoop
     create_graphic2d: Callable[..., Graphic2D]
     create_graphic3d: Callable[..., Graphic3D]
-    
     gl: GLCapabilities = GLCapabilities()
+    io: IOBackend

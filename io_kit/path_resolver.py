@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 
-class AssetPathResolver:
+class PathResolver:
     """
     Resolves asset names/paths across search directories, extensions, locales,
     and screen/density qualifiers with PyInstaller support and directory indexing.
@@ -41,7 +41,7 @@ class AssetPathResolver:
 
     SCREEN_QUALIFIED_KINDS: frozenset[str] = frozenset({'textures', 'images', 'icons'})
 
-    shared: 'AssetPathResolver | None' = None
+    shared: 'PathResolver | None' = None
 
     def __init__(
         self,
@@ -79,7 +79,7 @@ class AssetPathResolver:
                 self._search_paths.setdefault(kind, [])[:0] = [Path(p) for p in paths]
 
     @classmethod
-    def default(cls) -> 'AssetPathResolver':
+    def default(cls) -> 'PathResolver':
         """Return the shared resolver instance, creating a default one lazily."""
         if cls.shared is None:
             cls.shared = cls()
@@ -312,5 +312,5 @@ class AssetPathResolver:
 
 
 __all__ = [
-    "AssetPathResolver",
+    "PathResolver",
 ]

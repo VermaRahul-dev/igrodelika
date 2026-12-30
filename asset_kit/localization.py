@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-import locale
-from pathlib import Path
-from typing import Any, Callable
-import weakref
 import ctypes
+import locale
 import sys
 import warnings
-from .path_resolver import AssetPathResolver
-from .io.text_asset_io import TextAssetIO
+import weakref
+from pathlib import Path
+from typing import Any
+
+from io_kit.io_backend import IOBackend
+
 
 def _normalize_lang_code(raw: str | None) -> str | None:
     """Convert any locale string (e.g. 'ru_RU', 'Russian_Russia', 'de-DE') to 2-letter ISO code."""
@@ -91,130 +92,36 @@ def get_plural_category(count: int | float, lang: str | None) -> str:
 
     return 'one' if n == 1 else 'many'
 
-
 class LocalizationStore:
     """
     Manages translation bundles, key-level fallbacks, CLDR pluralization,
     and live UI widget/callback observers.
-
-    Language Resolution & Defaults
-    --------------------------------
-    - Active language (`lang`):
-        * If `lang` is explicitly passed, it is used immediately.
-        * If `lang` is None and `auto_detect=True` (default), the OS locale is
-          detected automatically via `detect_system_locale()` (e.g. `'ru'`, `'en'`,
-          `'de'`), falling back to `'en'` if detection fails.
-    - Fallback language (`fallback_lang`, default `'en'`):
-        * Loaded first as the base layer so missing keys in the active locale
-          gracefully fall back to `fallback_lang` instead of showing raw keys.
-    - Directory lookup cascade (via `AssetPathResolver`):
-        1. `<root>/lang/<lang_REGION>/<bundle>.<ext>` (e.g. `assets/lang/ru_RU/ui.json`)
-        2. `<root>/lang/<lang>/<bundle>.<ext>`        (e.g. `assets/lang/ru/ui.json`)
-        3. `<root>/lang/<bundle>.<ext>`               (e.g. `assets/lang/ui.txt` — unprefixed default)
-
-    Supported File Formats
-    ----------------------
-    Extensions resolved in priority order: `.json`, `.lang`, `.txt`.
-    Nested sections in any format are automatically flattened into dot-separated
-    keys (e.g. `menu` -> `start` becomes `'menu.start'`).
-
-    1. JSON (`.json`)
-       Standard UTF-8 JSON object with flat or nested keys and plural sub-dicts:
-       ```json
-       {
-         "ui": {
-           "greeting": "Hello, {name}!",
-           "items_count": {
-             "one": "{count} item",
-             "few": "{count} items",
-             "many": "{count} items"
-           }
-         }
-       }
-       ```
-
-    2. Indented Text Format (`.txt`, `.lang` via `TextDicLoader`)
-       Indentation-based key-value syntax using `:` separator and `#` comments:
-       ```yaml
-       # Default UI strings
-       ui:
-           greeting: "Hello, {name}!"
-           items_count:
-               one: "{count} item"
-               other: "{count} items"
-       ```
-
-    Pluralization Rules (`trn`)
-    ---------------------------
-    - East Slavic (`ru`, `uk`, `be`): selects `'one'`, `'few'`, or `'many'`.
-    - Other languages (`en`, etc.): selects `'one'` for `abs(int(count)) == 1`,
-      otherwise `'many'` (with automatic fallback to `.other` or base key).
-    - The `{count}` placeholder is injected automatically alongside `**kwargs`.
-
-    Live UI Updates & Observers
-    ---------------------------
-    Changing `store.lang` (or `UIAssetManager.shared.lang`) reloads all active
-    bundles and notifies subscribed observers automatically:
-
-    1. **Declarative properties** (`Styled*` widgets via `LocalizationMixin`):
-       Set `tr_key`, `tr_args`, or `tr_count` on any styled widget (`StyledLabel`,
-       `StyledButton`, etc.). Off-screen or hidden (`opacity <= 0`) widgets defer
-       updates via a lazy `_tr_dirty` flag until they become visible.
-    2. **Imperative hook (`retranslate_ui()`)**:
-       Any custom widget or screen subscribed to the store (`store.subscribe(widget)`)
-       can implement `def retranslate_ui(self) -> None:` to update complex child
-       structures, non-`tr_key` labels, or dynamic layouts on language switch.
-    3. **Function callbacks**:
-       Pass any callable `fn(lang)` to `store.subscribe(fn)` (stored as a weakref).
-
-    Usage Example
-    -------------
-    ```python
-    store = LocalizationStore(auto_detect=True, fallback_lang='en')
-    store.load('strings')                  # loads strings.json / strings.txt
-    label = store.tr('ui.greeting', name='Alex')
-    items = store.trn('ui.items_count', count=3)
-    store.lang = 'en'                      # reloads bundles & updates bound widgets
-    ```
-
-    Usage Example
-    -------------
-    ```python
-    store = LocalizationStore(auto_detect=True, fallback_lang='en')
-    store.load('strings')                  # loads strings.json / strings.txt
-
-    # Declarative widget binding
-    lbl = StyledLabel(tr_key='ui.greeting', tr_args={'name': 'Alex'})
-
-    # Custom container hook
-    class HudPanel(StyledBoxLayout):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            store.subscribe(self)
-
-        def retranslate_ui(self) -> None:
-            self.title = store.tr('hud.title')
-
-    store.lang = 'en'                      # reloads bundles, updates lbl & calls retranslate_ui()
-    ```
     """
 
     shared: 'LocalizationStore | None' = None
 
     def __init__(
         self,
-        resolver: AssetPathResolver | None = None,
+        io: IOBackend | None = None,
         lang: str | None = None,
         fallback_lang: str | None = 'en',
         auto_detect: bool = True,
     ):
-        self.resolver = resolver or AssetPathResolver.default()
+        if io is None:
+            from di.engine import Engine
+            io = Engine.io
+        if io is None:
+            raise RuntimeError('IOBackend must be passed to LocalizationStore or initialized on Engine.io.')
+
+        self.io: IOBackend = io
         self.fallback_lang: str | None = fallback_lang
 
-        if lang is not None:
-            self.resolver.lang = lang
-        elif auto_detect and self.resolver.lang is None:
-            self.resolver.lang = detect_system_locale()
+        if self.resolver is not None:
+            if lang is not None:
+                self.resolver.lang = lang
+            elif auto_detect and self.resolver.lang is None:
+                self.resolver.lang = detect_system_locale()
+
         self._inline_dicts: dict[str, dict[str, str]] = {}
         self._translations: dict[str, str] = {}
         self._loaded_bundles: list[str] = []
@@ -226,12 +133,16 @@ class LocalizationStore:
             LocalizationStore.shared = self
 
     @property
+    def resolver(self):
+        return self.io.resolver
+
+    @property
     def lang(self) -> str | None:
-        return self.resolver.lang
+        return self.resolver.lang if self.resolver is not None else None
 
     @lang.setter
     def lang(self, value: str | None) -> None:
-        if self.resolver.lang != value:
+        if self.resolver is not None and self.resolver.lang != value:
             self.resolver.lang = value
             self.reload()
 
@@ -268,7 +179,7 @@ class LocalizationStore:
         self._flatten_dict(data, prefix='', out=self._translations)
         self._notify_observers()
         return self._translations
-    
+
     def reload(self) -> None:
         """Clear and reload all registered bundles and directories for the active language."""
         self._translations.clear()
@@ -279,34 +190,43 @@ class LocalizationStore:
         self._notify_observers()
 
     def _load_single_bundle(self, name: str) -> None:
-        active_lang = self.resolver.lang
+        active_lang = self.lang
 
-        # 1. Сначала грузим базовый язык (ключ-фолбэк), если он отличается от активного
         if self.fallback_lang and self.fallback_lang != active_lang:
             self._merge_bundle_for_lang(name, self.fallback_lang)
 
-        # 2. Сверху накладываем переводы для активного языка
         self._merge_bundle_for_lang(name, active_lang)
 
     def _merge_bundle_for_lang(self, name: str, target_lang: str | None) -> None:
+        if self.resolver is None:
+            path = self.io.find(name, kind='lang')
+            if path is not None:
+                raw = self.io.load(path, as_type=dict)
+                self._flatten_dict(raw, prefix='', out=self._translations)
+            return
+
         prev_lang = self.resolver.lang
         self.resolver.lang = target_lang
         try:
-            path = self.resolver.find('lang', name)
+            path = self.io.find(name, kind='lang')
             if path is None and target_lang:
-                path = self.resolver.find('lang', target_lang)
+                path = self.io.find(target_lang, kind='lang')
             if path is not None:
-                raw = TextAssetIO.load(path)
+                raw = self.io.load(path, as_type=dict)
                 self._flatten_dict(raw, prefix='', out=self._translations)
         finally:
             self.resolver.lang = prev_lang
 
     def _load_single_dir(self, base_dir: Path) -> None:
-        exts = self.resolver.EXTS_BY_KIND.get('lang', ('.json', '.lang', '.txt'))
+        exts = (
+            self.resolver.EXTS_BY_KIND.get('lang', ('.json', '.lang', '.txt'))
+            if self.resolver is not None
+            else ('.json', '.lang', '.txt')
+        )
         langs_to_try: list[str | None] = []
-        if self.fallback_lang and self.fallback_lang != self.resolver.lang:
+        if self.fallback_lang and self.fallback_lang != self.lang:
             langs_to_try.append(self.fallback_lang)
-        langs_to_try.append(self.resolver.lang)
+        langs_to_try.append(self.lang)
 
         for code in langs_to_try:
             sub = (base_dir / code) if code else base_dir
@@ -314,7 +234,7 @@ class LocalizationStore:
                 continue
             for fp in sorted(sub.iterdir()):
                 if fp.is_file() and fp.suffix.lower() in exts:
-                    raw = TextAssetIO.load(fp)
+                    raw = self.io.load(fp, as_type=dict)
                     self._flatten_dict(raw, prefix='', out=self._translations)
 
     @staticmethod
@@ -348,7 +268,7 @@ class LocalizationStore:
         **kwargs: Any,
     ) -> str:
         """Translate pluralized key (`key.one`, `key.few`, `key.many`) using `count`."""
-        category = get_plural_category(count, self.resolver.lang)
+        category = get_plural_category(count, self.lang)
         candidates = (
             f"{key}.{category}",
             f"{key}.many",
@@ -390,7 +310,7 @@ class LocalizationStore:
             self._widget_observers.add(target)
 
     def _notify_observers(self) -> None:
-        lang = self.resolver.lang
+        lang = self.lang
         for obj in list(self._widget_observers):
             if hasattr(obj, 'on_locale_changed'):
                 obj.on_locale_changed(lang)
@@ -426,6 +346,7 @@ def _n(key: str, count: int | float, default: str | None = None, **kwargs: Any) 
     if store is None:
         return default if default is not None else key
     return store.trn(key, count=count, default=default, **kwargs)
+
 
 __all__ = [
     "_",

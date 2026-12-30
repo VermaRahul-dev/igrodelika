@@ -1,7 +1,7 @@
 import pytest
 
-from asset_kit.io.text_dic_loader import TextDicLoader
-from asset_kit.io.text_dic_saver import TextDicSaver
+from io_kit.text.text_dic_loader import TextDicLoader
+from io_kit.text.text_dic_saver import TextDicSaver
 
 
 def _roundtrip(tmp_path, data, strip_quotes=True):

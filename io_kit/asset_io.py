@@ -4,13 +4,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ..path_resolver import AssetPathResolver
+from .path_resolver import PathResolver
 from graphic_kit.textures.texture import Texture
 from graphic_kit.textures.texture_backend import TextureBackend
 from sound_kit.sound_backend import SoundBackend
 from font_kit.glyph_backend import GlyphBackend
 from font_kit.font_backend import FontBackend
-from .text_asset_io import TextAssetIO
+from .text.text_io import TextAssetIO
 
 T = TypeVar('T')
 
@@ -27,7 +27,7 @@ class AssetIO:
 
     def __init__(
         self,
-        resolver: AssetPathResolver | None = None,
+        resolver: PathResolver | None = None,
         texture_backend: TextureBackend | None = None,
         sound_backend: SoundBackend | None = None,
         glyph_backend: GlyphBackend | None = None,
@@ -185,7 +185,7 @@ class AssetIO:
         texture_loader: Callable[[str | Path], Texture | None] | None = None,
     ) -> tuple[Any, Path]:
         """Load a 3D Model from an exact `Path` or resolve it by `str` name."""
-        from .model_loader import ModelLoader
+        from ..asset_kit.io.model_loader import ModelLoader
 
         path = self._resolve_read(target, kind)
 
@@ -215,7 +215,7 @@ class AssetIO:
         kind: str = 'animations3d',
     ) -> tuple[dict[str, Any], Path]:
         """Load standalone 3D skeletal animation clips (.glb) by name or exact Path."""
-        from .model_loader import ModelLoader
+        from ..asset_kit.io.model_loader import ModelLoader
 
         path = self._resolve_read(target, kind)
         return ModelLoader.load_animations(path), path
