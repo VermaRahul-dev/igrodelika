@@ -11,7 +11,6 @@ from ui_kit import Theme, UI
 from view.battleship_screen import BattleshipScreen
 from viewmodel.battleship_vm import BattleshipViewModel
 
-
 class BattleshipApp(App):
 
     def build(self) -> BattleshipScreen:
@@ -24,10 +23,11 @@ class BattleshipApp(App):
     def _preload_assets(self) -> None:
         mgr.load_lang('ui')
         mgr.load_bundle('explosion')
-        mgr.load_sound('explosion')
+        mgr.load_sound_pool('explosion', channels=4, scope=CacheScope.SHARED)
+        mgr.load_ai('battleship_bot', scope=CacheScope.SHARED)
         mgr.load_tileset('battleship_light', scope=CacheScope.SHARED)
         mgr.load_tileset('battleship_dark', scope=CacheScope.SHARED)
-
+        mgr.load_bundle('battleship', scope=CacheScope.SHARED)
 
 if __name__ == '__main__':
     BattleshipApp().run()

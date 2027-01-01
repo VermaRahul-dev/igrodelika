@@ -10,7 +10,7 @@ from kivy.uix.widget import Widget
 from asset_kit.manager.asset_manager import AssetManager
 from backend.kivy.kivy_graphic2d import KivyGraphic2D
 from di.engine import Engine
-from game_kit.worlds.world2d.input_controller import Player2DInputController
+from game_kit.inputs.input_controller import Player2DInputController
 from game_kit.worlds.world2d.world2d import World2D
 from game_kit.worlds.world2d.world_builder import World2DBuilder
 from graphic_kit.g2d.renderers.scene2d_renderer import Scene2DRenderer

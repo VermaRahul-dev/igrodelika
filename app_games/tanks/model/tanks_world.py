@@ -8,7 +8,7 @@ from game_kit.go.components.facing import FacingController
 from game_kit.go.game_object import GameObject
 from game_kit.world.protocols import WorldCommand, WorldEvent
 from game_kit.world.world import World
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from game_kit.worlds.tile.map.tile_collision import TileCollisionSystem
 
 TILE_GROUND = 0

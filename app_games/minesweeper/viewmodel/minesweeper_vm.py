@@ -7,7 +7,7 @@ from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, StringProperty
 
 from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from model.minesweeper_world import (
     BoardCellsChangedEvent,
     MinesweeperGameOverEvent,
@@ -61,9 +61,23 @@ class MinesweeperViewModel(EventDispatcher):
 
         world = MinesweeperWorld()
         self._bind_world(world)
-        TileWorldBuilder.build(self.world, self._world_specs[self.preset_key])
+        WorldBuilder.build(self.world, self._world_specs[self.preset_key])
+        self._bind_world_input()
         self._sync_active_tileset()
         self._update_mines_text(self.world.core.remaining_mines)
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_cell_select = self._on_cell_select
+        ctrl.on_restart = lambda _w: self.request_restart()
+
+    def _on_cell_select(self, _world: Any, row: int, col: int, button: int) -> None:
+        if button == 2:
+            self.toggle_flag(row, col)
+        elif button == 0:
+            self.reveal_cell(row, col)
 
     # ------------------------------------------------------------------ #
     #  Жизненный цикл подписок на мир
@@ -160,7 +174,8 @@ class MinesweeperViewModel(EventDispatcher):
             return
         self.preset_key = key
         self._reset_ui_indicators()
-        TileWorldBuilder.build(self.world, self._world_specs[key])
+        WorldBuilder.build(self.world, self._world_specs[key])
+        self._bind_world_input()
         self._sync_active_tileset()
         self._update_mines_text(self.world.core.remaining_mines)
 
@@ -171,8 +186,11 @@ class MinesweeperViewModel(EventDispatcher):
         if self.world is None:
             return
         self._reset_ui_indicators()
-        self.world.clear(maps=False, clear_layers=('board', 'icons'))
-        self.world.respawn()
+        WorldBuilder.reset_layers_and_entities(
+            self.world,
+            self.world.metadata,
+            clear_layers=('board', 'icons'),
+        )
         self._update_mines_text(self.world.core.remaining_mines)
 
     def _reset_ui_indicators(self) -> None:

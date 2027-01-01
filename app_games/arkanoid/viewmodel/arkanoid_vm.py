@@ -6,8 +6,6 @@ from kivy.clock import Clock
 from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, StringProperty
 
-from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.arkanoid.model.arkanoid_world import (
     ArkanoidGameOverEvent,
     ArkanoidStateChangedEvent,
@@ -16,7 +14,13 @@ from app_games.arkanoid.model.arkanoid_world import (
     MovePaddleCommand,
     RestartArkanoidCommand,
 )
+from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
 
+_DIR_TO_AXIS: dict[str | None, float] = {
+    'left': -1.0,
+    'right': 1.0,
+}
 
 class ArkanoidViewModel(EventDispatcher):
     """ViewModel Арканоида: связывает ArkanoidWorld со свойствами интерфейса."""
@@ -43,9 +47,21 @@ class ArkanoidViewModel(EventDispatcher):
         self.world.on(ArkanoidStateChangedEvent, self._on_state_changed)
         self.world.on(ArkanoidGameOverEvent, self._on_game_over)
 
-        TileWorldBuilder.build(self.world, self.assets.load_world_bundle('arkanoid'))
+        bundle = self.assets.load_bundle('arkanoid')
+        worlds_dict = bundle.get('worlds', {})
+        lvl_spec = next(iter(worlds_dict.values()), bundle)
+        WorldBuilder.build(self.world, lvl_spec)
+        self._bind_world_input()
         self._sync_active_tileset()
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_move_dir = lambda _w, _a, d: self.set_move_direction(_DIR_TO_AXIS.get(d, 0.0))
+        ctrl.on_action = lambda _w, _a: self.launch_ball()
+        ctrl.on_restart = lambda _w: self.restart_game()
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass

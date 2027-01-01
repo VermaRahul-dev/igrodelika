@@ -3,18 +3,21 @@ from __future__ import annotations
 from typing import Any
 
 from kivy.clock import Clock
-from kivy.core.audio import SoundLoader
 from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, StringProperty
 
 from asset_kit.asset_cache import CacheScope
 from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
 from model.battleship_core import BattleshipCore
-from model.battleship_world import BattleshipBoardWorld
-
+from model.battleship_world import (
+    BattleshipBoardWorld,
+    BotFleetPlacedEvent,
+    BotShotEvent,
+)
 
 class BattleshipViewModel(EventDispatcher):
-    """ViewModel Морского боя: управляет расстановкой флота, ходами и таймером бота."""
+    """ViewModel Морского боя: связывает UI с двумя мирами и событиями AI-бота."""
 
     player_ships_text = StringProperty('010')
     enemy_ships_text = StringProperty('010')
@@ -36,31 +39,45 @@ class BattleshipViewModel(EventDispatcher):
         self.assets = assets
         self.lang = assets.lang or 'en'
 
-        self._boom_pool: list[Any] = []
-        self._boom_idx: int = 0
-        base_boom = self.assets.load_sound('explosion')
-        if base_boom is not None and getattr(base_boom, 'source', None):
-            self._boom_pool = [
-                snd for _ in range(3)
-                if (snd := SoundLoader.load(base_boom.source)) is not None
-            ]
-        elif base_boom is not None:
-            self._boom_pool = [base_boom]
-
-        self._tilesets: dict[str, dict[str, Any]] = {
-            'light': self.assets.load_tileset('battleship_light', scope=CacheScope.SHARED),
-            'dark':  self.assets.load_tileset('battleship_dark', scope=CacheScope.SHARED),
-        }
+        bundle = self.assets.load_bundle('battleship', scope=CacheScope.SHARED)
+        worlds_dict = bundle.get('worlds', {})
+        manifest = next(iter(worlds_dict.values()), bundle)
 
         self.core = BattleshipCore(size=10)
-        self.player_world = BattleshipBoardWorld(
-            self.core, is_enemy=False, tileset_spec=self._tilesets[self.mode]
+        self.player_world = BattleshipBoardWorld(self.core, is_enemy=False)
+        self.enemy_world = BattleshipBoardWorld(self.core, is_enemy=True)
+
+        self.enemy_world.on(BotFleetPlacedEvent, self._on_bot_fleet_placed)
+        self.enemy_world.on(BotShotEvent, self._on_bot_shot)
+
+        default_ts = f'battleship_{self.mode}'
+        WorldBuilder.build(
+            self.player_world,
+            manifest,
+            id='player_fleet',
+            default_tileset=default_ts,
         )
-        self.enemy_world = BattleshipBoardWorld(
-            self.core, is_enemy=True, tileset_spec=self._tilesets[self.mode]
+        WorldBuilder.build(
+            self.enemy_world,
+            manifest,
+            id='enemy_radar',
+            default_tileset=default_ts,
         )
-        self._bot_ev = None
+        self._bind_world_inputs()
         self._sync_ui()
+
+    def _bind_world_inputs(self) -> None:
+        p_ctrl = getattr(self.player_world, 'input', None)
+        if p_ctrl is not None:
+            p_ctrl.rules['use_pointer'] = False
+            p_ctrl.on_restart = lambda _w: self.rotate_ship() if self.is_setup_phase else None
+
+        e_ctrl = getattr(self.enemy_world, 'input', None)
+        if e_ctrl is not None:
+            e_ctrl.rules['use_pointer'] = False
+            e_ctrl.on_cell_select = lambda _w, r, c, btn: (
+                self.on_enemy_board_click(r, c) if btn == 0 else None
+            )
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass
@@ -70,8 +87,12 @@ class BattleshipViewModel(EventDispatcher):
 
     @property
     def current_bg_color(self) -> tuple[float, float, float, float]:
-        raw = self._tilesets[self.mode].get('background_color', (0.04, 0.06, 0.10, 1.0))
-        return tuple(raw)  # type: ignore[return-value]
+        if self.player_world.maps:
+            ts_name = f'battleship_{self.mode}'
+            ts_spec = self.player_world.map.tilesets.get(ts_name, {})
+            if isinstance(ts_spec, dict) and 'background_color' in ts_spec:
+                return tuple(ts_spec['background_color'])  # type: ignore[return-value]
+        return (0.04, 0.06, 0.10, 1.0)
 
     # ------------------------------------------------------------------ #
     #  Команды от View
@@ -112,7 +133,7 @@ class BattleshipViewModel(EventDispatcher):
             self._sync_ui()
 
     def on_enemy_board_click(self, row: int, col: int) -> None:
-        if self._bot_ev is not None or self.core.phase == 'over':
+        if self.core.phase == 'over' or not self.core.player_turn:
             return
 
         res = self.core.player_shoot(row, col)
@@ -122,14 +143,11 @@ class BattleshipViewModel(EventDispatcher):
         self.enemy_world.sync_from_core()
         if res in ('hit', 'sunk', 'win'):
             self.enemy_world.spawn_boom(row, col, scale=2.2 if res in ('sunk', 'win') else 1.5)
-            self._play_boom()
 
         self._sync_ui(last_player_res=res)
 
         if res == 'win':
             self._finish_game(won=True)
-        elif res == 'miss':
-            self._schedule_bot_turn()
 
     def set_language(self, new_lang: str) -> None:
         if new_lang and self.lang != new_lang:
@@ -139,59 +157,40 @@ class BattleshipViewModel(EventDispatcher):
     def apply_theme(self, seed: str, mode: str) -> None:
         self.seed = seed
         self.mode = mode
-        spec = self._tilesets[mode]
-        self.player_world.apply_tileset_spec(spec)
-        self.enemy_world.apply_tileset_spec(spec)
+        ts_name = f'battleship_{mode}'
+        self.player_world.set_tileset(ts_name)
+        self.enemy_world.set_tileset(ts_name)
+        self.player_world.sync_from_core()
+        self.enemy_world.sync_from_core()
         self.dispatch('on_theme_changed', seed, mode, self.current_bg_color)
 
     def restart_game(self) -> None:
-        if self._bot_ev is not None:
-            self._bot_ev.cancel()
-            self._bot_ev = None
         self.core.reset()
-        self.player_world.reset_world(clear_layers=('board', 'icons'))
-        self.enemy_world.reset_world(clear_layers=('board', 'icons'))
+        self.player_world.reset_board()
+        self.enemy_world.reset_board()
         self._sync_ui()
 
     # ------------------------------------------------------------------ #
-    #  Ход бота и синхронизация состояния
+    #  Реакция на события AI-бота
     # ------------------------------------------------------------------ #
 
-    def _schedule_bot_turn(self) -> None:
-        if self._bot_ev is not None:
-            self._bot_ev.cancel()
-        self._bot_ev = Clock.schedule_once(self._execute_bot_turn, 0.45)
+    def _on_bot_fleet_placed(self, _ev: BotFleetPlacedEvent) -> None:
+        self._sync_ui()
 
-    def _execute_bot_turn(self, _dt: float) -> None:
-        self._bot_ev = None
-        r, c, res = self.core.bot_shoot()
-        if res == 'invalid':
-            return
-
+    def _on_bot_shot(self, ev: BotShotEvent) -> None:
         self.player_world.sync_from_core()
-        if res in ('hit', 'sunk', 'lose'):
-            self.player_world.spawn_boom(r, c, scale=2.2 if res in ('sunk', 'lose') else 1.5)
-            self._play_boom()
+        if ev.result in ('hit', 'sunk', 'lose'):
+            self.player_world.spawn_boom(
+                ev.row,
+                ev.col,
+                scale=2.2 if ev.result in ('sunk', 'lose') else 1.5,
+            )
 
-        self._sync_ui(last_bot_res=res)
+        self._sync_ui(last_bot_res=ev.result)
 
-        if res == 'lose':
+        if ev.result == 'lose':
             self.enemy_world.sync_from_core()
             self._finish_game(won=False)
-        elif res in ('hit', 'sunk'):
-            self._schedule_bot_turn()
-
-    def _play_boom(self) -> None:
-        if not self._boom_pool:
-            return
-        for snd in self._boom_pool:
-            if snd.state != 'play':
-                snd.play()
-                return
-        snd = self._boom_pool[self._boom_idx]
-        self._boom_idx = (self._boom_idx + 1) % len(self._boom_pool)
-        snd.stop()
-        snd.play()
 
     def _sync_ui(self, *, last_player_res: str = '', last_bot_res: str = '') -> None:
         self.player_ships_text = f'{self.core.player_board.alive_ships_count:03d}'

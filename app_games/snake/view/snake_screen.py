@@ -5,18 +5,18 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from app_games.snake.viewmodel.snake_vm import SnakeViewModel
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
+from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
 from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
-from app_games.snake.viewmodel.snake_vm import SnakeViewModel
-from input_kit.state import InputState
 
 class SnakeScreen(StyledBoxLayout):
-    """Экран Змейки: вёрстка виджетов, ввод и подписка на свойства ViewModel."""
+    """Экран Змейки: вёрстка виджетов, управление через `world.input` и подписка на ViewModel."""
 
     def __init__(self, vm: SnakeViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -29,13 +29,11 @@ class SnakeScreen(StyledBoxLayout):
             **kwargs,
         )
         self.vm = vm
-        self._touch_start: tuple[float, float] | None = None
 
         self._build_toolbar()
         self._build_hud()
         self._build_board_area()
         self._bind_viewmodel()
-       
 
     # ------------------------------------------------------------------ #
     #  Построение виджетов
@@ -55,7 +53,7 @@ class SnakeScreen(StyledBoxLayout):
         self.lang_dropdown = StyledDropdown(
             trailing_icon='chevron-down',
             style='outlined-dropdown',
-            color = "primary",
+            color='primary',
             auto_translate=False,
             size_hint=(None, None),
             width=dp(88),
@@ -137,8 +135,6 @@ class SnakeScreen(StyledBoxLayout):
         )
         self.add_widget(self.status_lbl)
 
-
-    
     def _build_board_area(self) -> None:
         shader = self.vm.world.metadata.get('background_shader', 'neon_grid')
 
@@ -147,14 +143,14 @@ class SnakeScreen(StyledBoxLayout):
             cell_size=40.0,
             spacing=0.0,
             background_color=self.vm.current_bg_color,
-            background_shader = shader,
+            background_shader=shader,
             selection_mode='none',
             box_select_button='none',
             pan_button='none',
             camera_follow_selection=False,
             auto_fit=True,
             auto_tick=True,
-            input_handler=lambda _dt, state: self._process_input(state),
+            input_handler=self._process_input,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
@@ -197,50 +193,21 @@ class SnakeScreen(StyledBoxLayout):
         UI.apply_theme(Theme(seed=seed, mode=mode))
         self.game_map.background_color = bg_color
 
-    # ------------------------------------------------------------------ #
-    #  Управление через Engine.inputs: клавиатура (стрелки / WASD) и свайпы
-    # ------------------------------------------------------------------ #
+    def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.swipe.threshold_px = float(dp(18))
+        ctrl.swipe.continuous = True
 
-    def _process_input(self, state: InputState) -> None:
         if any(isinstance(w, StyledPopup) for w in Window.children):
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             return
 
-        # 1. Клавиатура (WASD / стрелки, работает на любой раскладке)
-        if state.is_key_just_pressed('up') or state.is_key_just_pressed('w'):
-            self.vm.set_direction('up')
-        elif state.is_key_just_pressed('down') or state.is_key_just_pressed('s'):
-            self.vm.set_direction('down')
-        elif state.is_key_just_pressed('left') or state.is_key_just_pressed('a'):
-            self.vm.set_direction('left')
-        elif state.is_key_just_pressed('right') or state.is_key_just_pressed('d'):
-            self.vm.set_direction('right')
-
-        # 2. Свайпы по игровому полю
-        for ptr in state.pointers.values():
-            if ptr.button != 0:
-                continue
-
-            if ptr.just_released:
-                self._touch_start = None
-                continue
-
-            if ptr.just_pressed or self._touch_start is None:
-                kivy_y = Window.height - ptr.y
-                if self.game_map.collide_point(ptr.x, kivy_y):
-                    self._touch_start = (ptr.x, ptr.y)
-                continue
-
-            dx = ptr.x - self._touch_start[0]
-            dy = ptr.y - self._touch_start[1]
-
-            if max(abs(dx), abs(dy)) >= dp(18):
-                if abs(dx) > abs(dy):
-                    self.vm.set_direction('right' if dx > 0 else 'left')
-                else:
-                    # В InputState Y растет вниз, поэтому dy < 0 — свайп вверх
-                    self.vm.set_direction('up' if dy < 0 else 'down')
-                self._touch_start = (ptr.x, ptr.y)
-            break
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
     # ------------------------------------------------------------------ #
     #  Модальные окна

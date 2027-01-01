@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
-from game_kit.world import WorldCommand
-from game_kit.world.protocols import WorldEvent
-from game_kit.worlds.tile.tile_world import TileWorld
 from app_games.tetris.model.tetris_core import ShapeMap, TetrisCore
+from game_kit.world.protocols import WorldCommand, WorldEvent
+from game_kit.world.world import World
+from game_kit.world.builder.world_builder import WorldBuilder
 
 TILE_EMPTY = 0
 TILE_GHOST = 8
@@ -43,15 +44,22 @@ class TetrisGameOverEvent(WorldEvent):
     score: int = 0
     lines: int = 0
 
-class TetrisWorld(TileWorld):
+class TetrisWorld(World):
     """Мир Тетриса, управляемый декларативным манифестом tetris.world (слои board и locked)."""
 
     def __init__(self) -> None:
-        super().__init__(team_count=1, selection_enabled=False)
+        super().__init__(mode='tile', team_count=1, selection_enabled=False)
         self._drop_accum: float = 0.0
         self.core = TetrisCore(rows=20, cols=10)
 
-    def spawn_default(self) -> None:
+    @property
+    def map(self) -> Any:
+        tmap = self.active_map
+        if tmap is None:
+            raise RuntimeError('Active TileMap is not built yet.')
+        return tmap
+
+    def on_spawned(self) -> None:
         """Инициализировать ядро Тетриса под размеры активной карты и фигуры из манифеста."""
         if self.maps:
             self.core.rows = self.map.rows
@@ -74,7 +82,7 @@ class TetrisWorld(TileWorld):
         )
 
     def set_tileset(self, tileset_name: str) -> None:
-        if self.maps:
+        if self.maps and self.map is not None:
             self.map.set_tileset(tileset_name)
 
     def handle_command(self, command: WorldCommand) -> None:
@@ -91,12 +99,13 @@ class TetrisWorld(TileWorld):
             ev, cleared = self.core.hard_drop()
             self._handle_step_outcome(ev, cleared)
         elif isinstance(command, RestartTetrisCommand):
-            self.clear(maps=False, clear_layers=('board', 'locked'))
-            self.spawn_default()
+            WorldBuilder.reset_layers_and_entities(
+                self,
+                self.metadata,
+                clear_layers=('board', 'locked'),
+            )
 
     def update_world(self, dt: float) -> None:
-        super().update_world(dt)
-
         if not self.maps or self.core.game_over:
             return
 

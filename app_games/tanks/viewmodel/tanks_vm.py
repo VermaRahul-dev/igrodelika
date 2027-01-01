@@ -15,7 +15,8 @@ from app_games.tanks.model.tanks_world import (
     TanksWorld,
 )
 from asset_kit.manager.asset_manager import AssetManager
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
+
 
 class TanksViewModel(EventDispatcher):
     """ViewModel «Танчиков»: связывает TanksWorld со свойствами интерфейса и уровнями."""
@@ -85,8 +86,17 @@ class TanksViewModel(EventDispatcher):
         self.level_key = lvl_key
 
         WorldBuilder.build(self.world, lvl_spec, keep_progress=keep_progress)
+        self._bind_world_input()
         self._sync_active_tileset()
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_move_dir = lambda _w, _a, d: self.set_move_direction(d)
+        ctrl.on_action = lambda _w, _a: self.fire()
+        ctrl.on_restart = lambda _w: self.restart_game()
 
     def next_level(self) -> None:
         """Переключиться на следующий уровень из ``tanks.world``, сохранив очки и жизни."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from game_kit.worlds.world2d.camera2d import Camera2D
 from game_kit.worlds.world2d.environment2d import PointLight2D
 from game_kit.worlds.world2d.object_builder import Object2DBuilder

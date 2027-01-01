@@ -6,8 +6,6 @@ from kivy.clock import Clock
 from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, StringProperty
 
-from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.snake.model.snake_world import (
     RestartSnakeCommand,
     SetSnakeDirectionCommand,
@@ -15,6 +13,15 @@ from app_games.snake.model.snake_world import (
     SnakeStateChangedEvent,
     SnakeWorld,
 )
+from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
+
+_VEC_TO_DIR: dict[tuple[int, int], str] = {
+    (-1, 0): 'up',
+    (1, 0): 'down',
+    (0, -1): 'left',
+    (0, 1): 'right',
+}
 
 
 class SnakeViewModel(EventDispatcher):
@@ -43,9 +50,27 @@ class SnakeViewModel(EventDispatcher):
         self.world.on(SnakeStateChangedEvent, self._on_state_changed)
         self.world.on(SnakeGameOverEvent, self._on_game_over)
 
-        TileWorldBuilder.build(self.world, self.assets.load_world_bundle('snake'))
+        bundle = self.assets.load_bundle('snake')
+        worlds_dict = bundle.get('worlds', {})
+        lvl_spec = next(iter(worlds_dict.values()), bundle)
+        WorldBuilder.build(self.world, lvl_spec)
+        self._bind_world_input()
         self._sync_active_tileset()
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_step = self._on_input_step
+        ctrl.on_restart = lambda _w: self.restart_game()
+
+    def _on_input_step(self, _world: Any, _actor: Any, dr: int, dc: int) -> bool:
+        direction = _VEC_TO_DIR.get((dr, dc))
+        if direction is None:
+            return False
+        self.set_direction(direction)
+        return True
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass

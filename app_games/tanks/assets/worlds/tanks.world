@@ -6,6 +6,12 @@ shared:
   tilesets: [tanks_light, tanks_dark]
   default_tileset: tanks_light
 
+  input:
+    type: grid
+    preset: arcade_hold
+    target: player_tank
+    buffer_ttl: 0.16
+
   object_types:
     player_tank:
       entity_type: unit

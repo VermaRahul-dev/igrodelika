@@ -7,9 +7,18 @@ shared:
   tilesets: [pacman_classic]
   default_tileset: pacman_classic
 
+  input:
+    type: grid
+    preset: arcade_flow
+    target: pacman
+    buffer_ttl: 0.25
+
   object_types:
     pacman:
       entity_type: unit
+      team: player
+      team_id: 0
+      footprint: [1, 1]
       scale: 0.88
       show_route: false
       tint_color: [1.0, 0.88, 0.10, 1.0]
@@ -17,17 +26,22 @@ shared:
 
     ghost:
       entity_type: unit
+      team: enemy
+      team_id: 1
+      ai: pacman_ghost
+      footprint: [1, 1]
       scale: 0.85
       show_route: false
       visuals: mdi:ghost
 
     explosion:
       entity_type: effect
+      footprint: [1, 1]
       scale: 2.2
       initial_state: boom
       auto_remove: true
       visuals: explosion
-      sounds: explosion
+      audio: { on_spawn: explosion }
 
 worlds:
   level_1:

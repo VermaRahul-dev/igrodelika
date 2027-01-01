@@ -102,15 +102,34 @@ class ArchitectureFactory(BaseModelFactory):
             return model, boxes
 
         if kind == 'wall':
-            model = cls.plane(w, h, axis='xy', uv_scale=uv_scale, texture=texture, color=color, name='wall')
+            # ВАЖНО: учитываем axis ('xy' — стена в плоскости XY, 'zy' — стена в плоскости ZY)
+            wall_axis = str(entry.get('axis', 'xy')).strip().lower()
+            if wall_axis not in ('xy', 'zy'):
+                wall_axis = 'xy'
+            model = cls.plane(
+                w, h, axis=wall_axis, uv_scale=uv_scale, texture=texture, color=color, name='wall'
+            )
             if solid:
-                boxes.append((-w * 0.5, -h * 0.5, -thickness * 0.5, w * 0.5, h * 0.5, thickness * 0.5))
+                if wall_axis == 'zy':
+                    # ширина w идёт по Z, высота h по Y, толщина по X
+                    boxes.append((
+                        -thickness * 0.5, -h * 0.5, -w * 0.5,
+                        thickness * 0.5, h * 0.5, w * 0.5,
+                    ))
+                else:
+                    boxes.append((
+                        -w * 0.5, -h * 0.5, -thickness * 0.5,
+                        w * 0.5, h * 0.5, thickness * 0.5,
+                    ))
             return model, boxes
 
         if kind in ('doorway', 'wall_with_door'):
             dw = float(entry.get('door_width', 2.4))
             dh = float(entry.get('door_height', 2.2))
             d_off = float(entry.get('door_offset_x', 0.0))
+            wall_axis = str(entry.get('axis', 'xy')).strip().lower()
+            if wall_axis not in ('xy', 'zy'):
+                wall_axis = 'xy'
             model = cls.wall_with_door(
                 w, h, door_width=dw, door_height=dh, door_offset_x=d_off,
                 uv_scale=uv_scale, texture=texture, color=color,
@@ -120,12 +139,21 @@ class ArchitectureFactory(BaseModelFactory):
                 dx0 = max(-hw, d_off - dw * 0.5)
                 dx1 = min(hw, d_off + dw * 0.5)
                 d_top = min(hh, -hh + dh)
-                if dx0 > -hw:
-                    boxes.append((-hw, -hh, -ht, dx0, hh, ht))
-                if dx1 < hw:
-                    boxes.append((dx1, -hh, -ht, hw, hh, ht))
-                if hh > d_top and dx1 > dx0:
-                    boxes.append((dx0, d_top, -ht, dx1, hh, ht))
+                if wall_axis == 'zy':
+                    # стена в плоскости ZY: ширина w идёт по Z, толщина по X
+                    if dx0 > -hw:
+                        boxes.append((-ht, -hh, -hw, ht, hh, dx0))
+                    if dx1 < hw:
+                        boxes.append((-ht, -hh, dx1, ht, hh, hw))
+                    if hh > d_top and dx1 > dx0:
+                        boxes.append((-ht, d_top, dx0, ht, hh, dx1))
+                else:
+                    if dx0 > -hw:
+                        boxes.append((-hw, -hh, -ht, dx0, hh, ht))
+                    if dx1 < hw:
+                        boxes.append((dx1, -hh, -ht, hw, hh, ht))
+                    if hh > d_top and dx1 > dx0:
+                        boxes.append((dx0, d_top, -ht, dx1, hh, ht))
             return model, boxes
 
         if kind in ('window_wall', 'wall_with_window'):

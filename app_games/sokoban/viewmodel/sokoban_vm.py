@@ -4,10 +4,9 @@ from typing import Any
 
 from kivy.clock import Clock
 from kivy.event import EventDispatcher
+from kivy.metrics import dp
 from kivy.properties import BooleanProperty, DictProperty, NumericProperty, StringProperty
 
-from asset_kit.asset_cache import CacheScope
-from asset_kit.manager.asset_manager import AssetManager
 from app_games.sokoban.model.sokoban_world import (
     MovePlayerCommand,
     RestartLevelCommand,
@@ -19,7 +18,8 @@ from app_games.sokoban.model.sokoban_world import (
     SokobanWorld,
     UndoMoveCommand,
 )
-
+from asset_kit.asset_cache import CacheScope
+from asset_kit.manager.asset_manager import AssetManager
 
 class SokobanViewModel(EventDispatcher):
     """ViewModel Сокобана: связывает SokobanWorld со свойствами интерфейса."""
@@ -43,8 +43,6 @@ class SokobanViewModel(EventDispatcher):
         self.assets = assets
         self.lang = assets.lang or 'en'
 
-        self._boom = self.assets.load_sound('explosion')
-
         bundle = self.assets.load_bundle('sokoban')
         worlds = bundle.get('worlds', {})
         self._tilesets: dict[str, dict[str, Any]] = {
@@ -60,7 +58,18 @@ class SokobanViewModel(EventDispatcher):
         self.world.on(SokobanLevelWinEvent, self._on_level_win)
         self.world.on(SokobanLevelDeadlockEvent, self._on_level_deadlock)
 
+        self._bind_world_input()
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.swipe.threshold_px = float(dp(20))
+        ctrl.swipe.axis_bias = 1.4
+        ctrl.on_step = lambda _w, _a, dr, dc: self.move(dr, dc)
+        ctrl.on_undo = lambda _w: self.undo()
+        ctrl.on_restart = lambda _w: self.restart_level()
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass
@@ -91,11 +100,13 @@ class SokobanViewModel(EventDispatcher):
     def restart_level(self) -> None:
         self.face_icon = 'emoticon-happy-outline'
         self.world.send_command(RestartLevelCommand())
+        self._bind_world_input()
 
     def select_level(self, index: int) -> None:
         self.selected_level = index
         self.face_icon = 'emoticon-happy-outline'
         self.world.send_command(SelectLevelCommand(level_index=index))
+        self._bind_world_input()
 
     def next_level(self) -> None:
         if self.world.has_next_level:
@@ -126,7 +137,6 @@ class SokobanViewModel(EventDispatcher):
         self.status_key = 'sokoban.status.playing'
         self.status_args = {'level': self.world.level_index + 1, 'total': self.world.level_count}
 
-
     def _on_state_changed(self, ev: SokobanStateChangedEvent) -> None:
         self.moves_text = f'{min(999, ev.moves):03d}'
         self.pushes_text = f'{min(999, ev.boxes_remaining):03d}'
@@ -139,10 +149,6 @@ class SokobanViewModel(EventDispatcher):
             self.status_args = {'level': ev.level_index + 1, 'total': ev.level_count}
 
     def _on_level_win(self, ev: SokobanLevelWinEvent) -> None:
-        if self._boom is not None:
-            self._boom.stop()
-            self._boom.play()
-
         self.face_icon = 'emoticon-cool-outline'
         self.status_key = 'sokoban.status.win'
         self.status_args = {'level': ev.level_index + 1, 'moves': ev.moves}

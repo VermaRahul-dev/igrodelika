@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from game_kit.worlds.tile.tile_object import TileGameObject
-from game_kit.worlds.tile.tile_world import TileWorld
+from game_kit.world.protocols import WorldCommand, WorldEvent
+from game_kit.world.world import World
+from game_kit.world.builder.world_builder import WorldBuilder
 from model.battleship_core import BattleshipCore
 
 CELL_WATER = 0
@@ -17,70 +19,87 @@ ICON_NONE = 0
 ICON_MISS = 1
 ICON_FIRE = 2
 
+@dataclass(frozen=True, slots=True)
+class BotPlaceFleetCommand(WorldCommand):
+    """Команда от AI-скрипта бота: применить расстановку вражеского флота."""
+    placements: tuple[tuple[int, int, int, bool], ...] = ()
 
-class BattleshipBoardWorld(TileWorld):
-    """Отдельное поле 10x10 (свой флот или радар противника) поверх TileWorld."""
+@dataclass(frozen=True, slots=True)
+class BotShootCommand(WorldCommand):
+    """Команда от AI-скрипта бота: произвести выстрел по клетке игрока."""
+    row: int = 0
+    col: int = 0
 
-    def __init__(
-        self,
-        core: BattleshipCore,
-        *,
-        is_enemy: bool,
-        tileset_spec: dict[str, Any] | None = None,
-    ) -> None:
+@dataclass(frozen=True, slots=True)
+class BotFleetPlacedEvent(WorldEvent):
+    """Событие: AI-бот завершил расстановку своего флота."""
+
+@dataclass(frozen=True, slots=True)
+class BotShotEvent(WorldEvent):
+    """Событие: AI-бот совершил выстрел по полю игрока."""
+    row: int = 0
+    col: int = 0
+    result: str = ''
+
+class BattleshipBoardWorld(World):
+    """Отдельное поле 10x10 (свой флот или радар противника) поверх единого World."""
+
+    def __init__(self, core: BattleshipCore, *, is_enemy: bool) -> None:
+        super().__init__(mode='tile', team_count=1, selection_enabled=False)
         self.core = core
         self.is_enemy = is_enemy
-        self._init_tileset = tileset_spec
         self._fx_seq: int = 0
 
-        super().__init__(
-            team_count=1,
-            selection_enabled=False,
-            auto_initialize=True,
-        )
+    @property
+    def map(self) -> Any:
+        tmap = self.active_map
+        if tmap is None:
+            raise RuntimeError('Active TileMap is not built yet.')
+        return tmap
 
-    def first_build_map(self) -> None:
-        map_name = 'enemy_radar' if self.is_enemy else 'player_fleet'
-        tmap = self.build_map(
-            map_name,
-            rows=self.core.size,
-            cols=self.core.size,
-            fog_enabled=False,
-            hazards_enabled=False,
-            default_move_cost=None,
-            set_active=True,
-        )
-        tmap.add_visual_layer('board', z_index=0, default=CELL_WATER)
-        tmap.add_visual_layer('icons', z_index=1, default=ICON_NONE)
-        if self._init_tileset is not None:
-            self.apply_tileset_spec(self._init_tileset)
-
-    def first_spawn(self) -> None:
+    def on_spawned(self) -> None:
+        if not self.maps:
+            return
+        if self.is_enemy and 'bot_captain' in self.object_types:
+            self.spawn_entity('bot_captain', id='bot_captain')
         self.sync_from_core()
 
-    def apply_tileset_spec(self, spec: dict[str, Any]) -> None:
-        self._init_tileset = spec
-        ts_cfg = spec.get('tileset', spec)
-        for layer_name, raw_tiles in ts_cfg.get('layers', {}).items():
-            if layer_name in self.map.visual_layers and isinstance(raw_tiles, dict):
-                tiles = {int(tid): val for tid, val in raw_tiles.items()}
-                self.map.set_layer_tileset(layer_name, tiles)
+    def set_tileset(self, tileset_name: str) -> None:
+        if self.maps and self.map is not None:
+            self.map.set_tileset(tileset_name)
+
+    def reset_board(self) -> None:
+        WorldBuilder.reset_layers_and_entities(
+            self,
+            self.metadata,
+            clear_layers=('board', 'icons'),
+        )
 
     def spawn_boom(self, row: int, col: int, scale: float = 1.6) -> None:
         self._fx_seq += 1
-        boom = TileGameObject(
-            entity_id=f'boom_{id(self)}_{self._fx_seq}',
-            kind='explosion',
-            is_effect=True,
+        self.spawn_entity(
+            'explosion',
+            id=f'boom_{id(self)}_{self._fx_seq}',
             row=float(row),
             col=float(col),
             scale=scale,
-            assets={'boom': 'explosion'},
-            initial_state='boom',
         )
-        self.spawn(boom)
+
+    def handle_command(self, command: WorldCommand) -> None:
+        if isinstance(command, BotPlaceFleetCommand):
+            if self.is_enemy and self.core.apply_enemy_fleet(command.placements):
+                self.sync_from_core()
+                self.emit_event(BotFleetPlacedEvent())
+        elif isinstance(command, BotShootCommand):
+            if not self.is_enemy:
+                return
+            res = self.core.receive_bot_shot(command.row, command.col)
+            if res != 'invalid':
+                self.emit_event(BotShotEvent(row=command.row, col=command.col, result=res))
 
     def sync_from_core(self) -> None:
+        if not self.maps:
+            return
         state = self.core.enemy_board if self.is_enemy else self.core.player_board
         show_ships = (not self.is_enemy) or (self.core.phase == 'over')
 
@@ -105,7 +124,6 @@ class BattleshipBoardWorld(TileWorld):
                 self.map.set_tile('board', r, c, cell_type)
                 self.map.set_tile('icons', r, c, icon_type)
 
-        # Предпросмотр корабля «в руке» на своём поле во время расстановки
         if (
             not self.is_enemy
             and self.core.phase == 'setup'

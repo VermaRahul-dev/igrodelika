@@ -13,7 +13,7 @@ uniform sampler2D texture0;
 // Режим поверхности и сезонные параметры травы
 uniform float u_procedural_blades; // 1.0 = процедурные травинки, 0.0 = геометрия/текстура
 uniform float u_dryness;           // 0.0 = свежая зелень .. 1.0 = сухая пожухлая трава
-uniform vec4 u_dry_color;          // оттенок сухой травы (по умолчанию соломенно-охристый)
+uniform vec4 u_dry_color;          // оттенок сухой травы (соломенно-охристый)
 
 // Глобальный свет (Солнце / Луна) и облачность неба
 uniform vec3 u_sun_dir;
@@ -33,7 +33,7 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-// Плавный интерполированный шум (Value Noise) для широких естественных переливов луга без пиксельной ряби
+// Плавный интерполированный шум для широких естественных переливов луга
 float smooth_noise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -92,29 +92,33 @@ void main(void) {
     float sun_vis = has_sun ? smoothstep(-0.15, 0.25, sun_d.y) : 1.0;
     float clear_sky = 1.0 - clamp(u_cloud_coverage, 0.0, 1.0) * 0.75;
 
-    // Выровненный вертикальный градиент (0.50..0.84 вдали совпадает по насыщенности с ближней травой)
+    // Вертикальный AO: тёмные корни -> светлые кончики
     float h = clamp(tex_coord0.y, 0.0, 1.0);
     float far_fade = smoothstep(12.0, 42.0, v_cam_dist);
     float near_ao = mix(0.46, 1.15, pow(h, 0.75));
     float far_ao = mix(0.50, 0.84, h);
     float root_ao = mix(near_ao, far_ao, far_fade);
 
-    // Широкие мягкие цветовые волны по лугу (масштаб ~5.5 м)
+    // Широкие мягкие цветовые волны по лугу
     float macro_wave = smooth_noise(v_world_pos.xz * 0.18);
     float meadow_tint = mix(0.88, 1.14, macro_wave);
 
-    // Смешивание свежего цвета травы с пожухлым
+    // Пожухлость: у корня почти нет, к кончику усиливается; пятнами по лугу
     float dry_amt = clamp(u_dryness, 0.0, 1.0);
-    vec3 dry_col = length(u_dry_color.rgb) > 0.01 ? u_dry_color.rgb : vec3(0.72, 0.60, 0.26);
-    float tip_dry_factor = clamp(dry_amt * (0.55 + 0.75 * h) + (macro_wave - 0.5) * 0.25 * dry_amt, 0.0, 1.0);
+    vec3 dry_col = length(u_dry_color.rgb) > 0.01 ? u_dry_color.rgb : vec3(0.68, 0.56, 0.26);
+    float tip_dry_factor = clamp(
+        dry_amt * (0.12 + 0.95 * pow(h, 1.35)) + (macro_wave - 0.5) * 0.30 * dry_amt * h,
+        0.0,
+        1.0
+    );
     vec3 base_albedo = mix(tex_color.rgb * color.rgb, dry_col, tip_dry_factor) * meadow_tint;
 
-    // Солнечный блик на кончиках и эффект просвечивания (Subsurface Scattering)
-    vec3 tip_warmth = mix(vec3(0.88, 0.96, 0.85), vec3(1.12, 1.15, 0.88), h * sun_vis * clear_sky);
-    float sss = pow(h, 1.5) * sun_vis * clear_sky * 0.26 * (1.0 - dry_amt * 0.5);
+    // Солнечный блик на кончиках и подповерхностное просвечивание
+    vec3 tip_warmth = mix(vec3(0.88, 0.96, 0.85), vec3(1.06, 1.10, 0.86), h * sun_vis * clear_sky);
+    float sss = pow(h, 1.5) * sun_vis * clear_sky * 0.24 * (1.0 - dry_amt * 0.5);
     vec3 total_light = vec3(amb) + sun_c * ((0.42 * sun_ndotl + sss) * sun_vis);
 
-    // Точечные источники света (фонари, факелы)
+    // Точечные источники света
     for (int i = 0; i < 8; i++) {
         if (i >= u_light_count) break;
         vec3 to_light = u_light_pos[i] - v_world_pos;
@@ -130,7 +134,7 @@ void main(void) {
 
     vec3 final_rgb = base_albedo * tip_warmth * root_ao * blade_shade * total_light;
 
-    // Вдали (16..55 м) сохраняем мягкий объём травинок без пересвета
+    // Вдали сохраняем мягкий объём без пересвета
     float smooth_dist = smoothstep(16.0, 55.0, v_cam_dist);
     vec3 flat_far = color.rgb * meadow_tint * far_ao * (vec3(amb) + sun_c * (0.42 * sun_ndotl * sun_vis));
     final_rgb = mix(final_rgb, flat_far, smooth_dist * 0.55);

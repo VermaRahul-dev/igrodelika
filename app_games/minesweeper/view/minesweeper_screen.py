@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from kivy.core.window import Window
 from kivy.metrics import dp
 
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledConfirmDialog, StyledPopup
 from ui_kit.game.tilemap.tilemap_view import TileMapView
@@ -12,13 +14,10 @@ from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
 from view.theme_picker_dialog import ThemePickerDialog
 from viewmodel.minesweeper_vm import MinesweeperViewModel
-from input_kit.state import InputState
-from kivy.core.window import Window
-
 
 
 class MinesweeperScreen(StyledBoxLayout):
-    """Экран Сапёра: только вёрстка виджетов и подписка на свойства ViewModel."""
+    """Экран Сапёра: вёрстка виджетов, управление через `world.input` и подписка на ViewModel."""
 
     def __init__(self, vm: MinesweeperViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -101,7 +100,6 @@ class MinesweeperScreen(StyledBoxLayout):
         )
         self.add_widget(top_bar)
 
-
     def _build_hud(self) -> None:
         hud = StyledBoxLayout(
             orientation='horizontal',
@@ -175,7 +173,7 @@ class MinesweeperScreen(StyledBoxLayout):
             camera_follow_selection=False,
             auto_fit=True,
             auto_tick=True,
-            input_handler=lambda _dt, state: self._process_input(state),
+            input_handler=self._process_input,
             viewer_team=None,
             cell_tap=lambda _v, r, c: self.vm.reveal_cell(r, c),
             cell_right_click=lambda _v, r, c: self.vm.toggle_flag(r, c),
@@ -183,7 +181,6 @@ class MinesweeperScreen(StyledBoxLayout):
             size_y='fill',
         )
         self.add_widget(self.game_map)
-
 
     # ------------------------------------------------------------------ #
     #  Реактивный биндинг ViewModel -> Виджеты
@@ -197,7 +194,6 @@ class MinesweeperScreen(StyledBoxLayout):
             face_icon=lambda _vm, val: setattr(self.face_btn, 'icon', val),
             status_key=lambda _vm, val: setattr(self.status_lbl, 'text', val),
             status_args=lambda _vm, val: setattr(self.status_lbl, 'tr_args', dict(val)),
-            #theme_btn_text=lambda _vm, val: setattr(self.theme_mode_btn, 'text', val),
             preset_key=self._sync_preset_dropdown,
             on_dialog=self._on_vm_dialog,
             on_theme_changed=self._on_vm_theme_changed,
@@ -312,14 +308,21 @@ class MinesweeperScreen(StyledBoxLayout):
             actions=[{'text': 'popup.btn.ok', 'style': 'button'}],
         ).open()
 
-
     # ------------------------------------------------------------------ #
     #  Единый кадр игры (вызывается из Engine.loop)
-    # ------------------------------------------------------------------ 
-    def _process_input(self, state: InputState) -> None:
+    # ------------------------------------------------------------------ #
+
+    def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.rules['use_pointer'] = False
+
         if any(isinstance(w, StyledPopup) for w in Window.children):
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             return
 
-        # Бонус через Engine.inputs: быстрый рестарт по клавише R (или русской К)
-        if state.is_key_just_pressed('r'):
-            self.vm.request_restart()
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)

@@ -1,39 +1,39 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
-from game_kit.world.protocols import WorldEvent
-from game_kit.world import WorldCommand
-from game_kit.worlds.tile.tile_world import TileWorld
+from game_kit.world.protocols import WorldCommand, WorldEvent
+from game_kit.world.world import World
 from model.minesweeper_core import MinesweeperCore
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RevealCellCommand(WorldCommand):
     row: int = 0
     col: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ToggleFlagCommand(WorldCommand):
     row: int = 0
     col: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BoardCellsChangedEvent(WorldEvent):
     cells: tuple[tuple[int, int], ...]
     remaining_mines: int
     first_move: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MinesweeperGameOverEvent(WorldEvent):
     won: bool
     boom_cell: tuple[int, int] | None = None
 
 
-class MinesweeperWorld(TileWorld):
+class MinesweeperWorld(World):
     """Автономный мир Сапёра, связывающий MinesweeperCore с TileMap и событиями."""
 
     TOKEN_TO_ICON_ID = {
@@ -47,10 +47,17 @@ class MinesweeperWorld(TileWorld):
     }
 
     def __init__(self) -> None:
-        super().__init__(team_count=1, selection_enabled=False)
+        super().__init__(mode='tile', team_count=1, selection_enabled=False)
         self.core: MinesweeperCore = MinesweeperCore(1, 1, 0)
 
-    def spawn_default(self) -> None:
+    @property
+    def map(self) -> Any:
+        tmap = self.active_map
+        if tmap is None:
+            raise RuntimeError('Active TileMap is not built yet.')
+        return tmap
+
+    def on_spawned(self) -> None:
         """Создать логическое ядро Сапёра под размеры активной карты и число мин из манифеста."""
         if not self.maps:
             return
@@ -79,7 +86,7 @@ class MinesweeperWorld(TileWorld):
         ))
 
         if status == 'boom':
-            self.spawn_entity('explosion', entity_id=f'boom_{row}_{col}', row=row, col=col)
+            self.spawn_entity('explosion', id=f'boom_{row}_{col}', row=float(row), col=float(col))
             self.emit_event(MinesweeperGameOverEvent(won=False, boom_cell=(row, col)))
         elif status == 'win':
             self.emit_event(MinesweeperGameOverEvent(won=True))

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import random
 from app_games.bomberman.model.arena_generator import ArenaGenerator
 
+
 @dataclass
 class BombState:
     uid: int
@@ -52,7 +53,6 @@ class BombermanCore:
         self.won: bool = False
 
         self._uid_seq: int = 0
-        self._enemy_move_accum: float = 0.0
         self.reset()
 
     def _next_uid(self) -> int:
@@ -78,7 +78,6 @@ class BombermanCore:
         self.player_dir = (1, 0)
         self.game_over = False
         self.won = False
-        self._enemy_move_accum = 0.0
 
         layout = ArenaGenerator.generate(self.rows, self.cols, level=self.level)
         self.hard_walls = layout.hard_walls
@@ -90,11 +89,9 @@ class BombermanCore:
             dr, dc = random.choice(self.DIRS)
             self.enemies.append(EnemyState(uid=self._next_uid(), r=r, c=c, dr=dr, dc=dc))
 
-
     def next_level(self) -> None:
         self.level += 1
         self.reset(keep_progress=True)
-
 
     def move_player(self, dr: int, dc: int) -> str:
         """
@@ -160,9 +157,36 @@ class BombermanCore:
         )
         return True
 
+    def can_enemy_step(self, uid: int, dr: int, dc: int) -> bool:
+        """Проверяет, свободна ли соседняя клетка для шага врага `uid`."""
+        enemy = next((e for e in self.enemies if e.uid == uid), None)
+        if enemy is None:
+            return False
+        bomb_cells = {(b.r, b.c) for b in self.bombs}
+        return self._is_walkable_for_enemy(enemy.r + dr, enemy.c + dc, bomb_cells)
+
+    def step_enemy(self, uid: int, dr: int, dc: int) -> bool:
+        """Выполняет один шаг врага `uid` на `(dr, dc)` по команде AI."""
+        if self.game_over or self.won:
+            return False
+        enemy = next((e for e in self.enemies if e.uid == uid), None)
+        if enemy is None:
+            return False
+        bomb_cells = {(b.r, b.c) for b in self.bombs}
+        nr, nc = enemy.r + dr, enemy.c + dc
+        if not self._is_walkable_for_enemy(nr, nc, bomb_cells):
+            return False
+        enemy.dr = dr
+        enemy.dc = dc
+        enemy.r = nr
+        enemy.c = nc
+        if (enemy.r, enemy.c) == self.player_pos:
+            self.game_over = True
+        return True
+
     def step(self, dt: float) -> tuple[list[tuple[int, int]], str]:
         """
-        Обновляет таймеры огня, бомб и патрульных врагов.
+        Обновляет таймеры огня и бомб.
         Возвращает (новые_взорванные_клетки, event: '' | 'boom' | 'dead').
         """
         if self.game_over or self.won:
@@ -185,13 +209,7 @@ class BombermanCore:
         if triggered:
             blasted_cells = self._detonate_chain(triggered)
 
-        # 3. Движение врагов каждые 0.42 сек
-        self._enemy_move_accum += dt_clamped
-        if self._enemy_move_accum >= 0.42:
-            self._enemy_move_accum %= 0.42
-            self._step_enemies()
-
-        # 4. Проверка гибели игрока от пламени или касания врага
+        # 3. Проверка гибели игрока от пламени или касания врага
         if self.player_pos in self.active_flames or any((e.r, e.c) == self.player_pos for e in self.enemies):
             self.game_over = True
             return blasted_cells, 'dead'
@@ -199,7 +217,7 @@ class BombermanCore:
         return blasted_cells, ('boom' if blasted_cells else '')
 
     # ------------------------------------------------------------------ #
-    #  Внутренние методы взрывов и ИИ врагов
+    #  Внутренние методы взрывов и проходимости
     # ------------------------------------------------------------------ #
 
     def _detonate_chain(self, initial_bombs: list[BombState]) -> list[tuple[int, int]]:
@@ -251,24 +269,6 @@ class BombermanCore:
         self.enemies = survived_enemies
 
         return list(all_blasted)
-
-    def _step_enemies(self) -> None:
-        bomb_cells = {(b.r, b.c) for b in self.bombs}
-        for enemy in self.enemies:
-            nr = enemy.r + enemy.dr
-            nc = enemy.c + enemy.dc
-            if self._is_walkable_for_enemy(nr, nc, bomb_cells):
-                enemy.r = nr
-                enemy.c = nc
-            else:
-                choices = [
-                    (dr, dc) for dr, dc in self.DIRS
-                    if self._is_walkable_for_enemy(enemy.r + dr, enemy.c + dc, bomb_cells)
-                ]
-                if choices:
-                    enemy.dr, enemy.dc = random.choice(choices)
-                    enemy.r += enemy.dr
-                    enemy.c += enemy.dc
 
     def _is_walkable_for_enemy(self, r: int, c: int, bomb_cells: set[tuple[int, int]]) -> bool:
         pos = (r, c)

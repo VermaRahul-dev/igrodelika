@@ -25,7 +25,6 @@ animations:
   enemy_float:   { frames: [bm_enemy_0, bm_enemy_1], fps: 5, loop: true }
   flame_burn:    { frames: [bm_flame_0, bm_flame_1], fps: 10, loop: true }
 
-
 world:
   rows: 13
   cols: 15
@@ -34,9 +33,20 @@ world:
   tilesets: [bomberman_dark, bomberman_light]
   default_tileset: bomberman_dark
 
+  input:
+    type: grid
+    preset: turn_step
+    target: bomberman
+    repeat_delay: 0.16
+    repeat_interval: 0.14
+
+
   object_types:
     bomberman:
       entity_type: unit
+      team: player
+      team_id: 0
+      footprint: [1, 1]
       scale: 0.94
       show_route: false
       facing_mode: directional_clips
@@ -51,6 +61,7 @@ world:
 
     bomb:
       entity_type: unit
+      footprint: [1, 1]
       scale: 0.85
       show_route: false
       initial_state: ticking
@@ -59,14 +70,19 @@ world:
 
     enemy:
       entity_type: unit
+      team: enemy
+      team_id: 1
+      footprint: [1, 1]
       scale: 0.86
       show_route: false
       initial_state: float
+      ai: bomberman_enemy
       visuals:
         float: enemy_float
 
     flame:
       entity_type: unit
+      footprint: [1, 1]
       scale: 0.95
       show_route: false
       initial_state: burn
@@ -75,14 +91,14 @@ world:
 
     blast_fx:
       entity_type: effect
+      footprint: [1, 1]
       scale: 1.25
       initial_state: boom
       auto_remove: true
+      audio: { on_spawn: explosion }
       visuals:
         boom: explosion
 
   layers:
-    shared:
-      default: 0
-    board: { z_index: 0 }
-    icons: { z_index: 1 }
+    board: { z_index: 0, default: 0 }
+    icons: { z_index: 1, default: 0 }

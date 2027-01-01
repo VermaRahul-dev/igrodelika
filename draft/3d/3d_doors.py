@@ -19,9 +19,6 @@ class Doors3DApp(App):
         get_kivy_engine()
         self.view = Scene3dView(
             manifest='doors_test',
-            follow_entity_id='player',
-            camera_mode='third_person',
-            control_preset='character',
             input_handler=self._on_input,
         )
         return self.view
@@ -49,8 +46,13 @@ class Doors3DApp(App):
         if self.view is None or self.view.world is None:
             return
 
-        shift_held = any(inp.is_key_down(k) for k in ('shift', 'lshift', 'rshift'))
-        moving = any(inp.is_key_down(k) for k in ('w', 'a', 's', 'd', 'up', 'down', 'left', 'right'))
+        ctrl = self.view.controller
+        shift_held = ctrl.is_action_down(inp, 'sprint')
+        moving = any(
+            ctrl.is_action_down(inp, act)
+            for act in ('move_forward', 'move_backward', 'move_left', 'move_right')
+        )
+
         if shift_held and not self._shift_was_down:
             self._shift_used_for_run = False
         elif shift_held and moving:
@@ -58,12 +60,13 @@ class Doors3DApp(App):
         elif not shift_held and self._shift_was_down:
             if not self._shift_used_for_run:
                 self.peek_mode = not self.peek_mode
+                ctrl.rules['allow_use'] = not self.peek_mode
                 lbl = 'ПРИОТКРЫТИЕ (55%)' if self.peek_mode else 'ПОЛНОЕ ОТКРЫТИЕ (100%)'
                 print(f'[3D Doors] Режим дверей: {lbl}')
             self._shift_used_for_run = False
         self._shift_was_down = shift_held
 
-        if inp.is_key_just_pressed('e') and self.peek_mode:
+        if self.peek_mode and ctrl.is_action_just_pressed(inp, 'use'):
             hit = self._find_nearest_door()
             if hit is not None:
                 door_obj, door = hit

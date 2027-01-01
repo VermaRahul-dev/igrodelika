@@ -5,7 +5,7 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
-
+from app_games.arkanoid.viewmodel.arkanoid_vm import ArkanoidViewModel
 from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
@@ -14,11 +14,9 @@ from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from app_games.arkanoid.viewmodel.arkanoid_vm import ArkanoidViewModel
-
 
 class ArkanoidScreen(StyledBoxLayout):
-    """Экран Арканоида: вёрстка виджетов, ввод через Engine.inputs и цикл через Engine.loop."""
+    """Экран Арканоида: вёрстка виджетов, управление через `world.input` и ведение ракетки указателем."""
 
     def __init__(self, vm: ArkanoidViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -141,8 +139,8 @@ class ArkanoidScreen(StyledBoxLayout):
             pan_button='middle',
             camera_follow_selection=False,
             auto_fit=True,
-            auto_tick=True, 
-            input_handler=lambda _dt, state: self._process_input(state),  
+            auto_tick=True,
+            input_handler=self._process_input,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
@@ -181,36 +179,23 @@ class ArkanoidScreen(StyledBoxLayout):
         UI.apply_theme(Theme(seed=seed, mode=mode))
         self.game_map.background_color = bg_color
 
-    # ------------------------------------------------------------------ #
-    #  Единый кадр игры (вызывается из Engine.loop)
-    # ------------------------------------------------------------------ #
+    def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is not None:
+            ctrl.rules['use_pointer'] = False
 
-    def _on_frame(self, dt: float, state: InputState) -> None:
-        self._process_input(state)
-        self.game_map.update(dt)
-
-    def _process_input(self, state: InputState) -> None:
         if any(isinstance(w, StyledPopup) for w in Window.children):
+            if ctrl is not None and ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             self.vm.set_move_direction(0.0)
             return
 
-        # Клавиатура (A/D или стрелки, работает на любой раскладке)
-        move_dir = 0.0
-        if state.is_key_down('a') or state.is_key_down('left'):
-            move_dir -= 1.0
-        if state.is_key_down('d') or state.is_key_down('right'):
-            move_dir += 1.0
-        self.vm.set_move_direction(move_dir)
+        if ctrl is not None:
+            ctrl.enabled = True
+            ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
-        # Запуск мяча или выстрел лазером
-        if (
-            state.is_key_just_pressed('space')
-            or state.is_key_just_pressed('w')
-            or state.is_key_just_pressed('up')
-        ):
-            self.vm.launch_ball()
-
-        # Мышь / мультитач по игровому полю (пробрасывается через BaseMapView)
+        # Прямое позиционирование ракетки по координате колонки указателя
         for ptr in state.pointers.values():
             if ptr.button == 0 and not ptr.just_released:
                 kivy_y = Window.height - ptr.y
@@ -220,10 +205,6 @@ class ArkanoidScreen(StyledBoxLayout):
                     if ptr.just_pressed:
                         self.vm.launch_ball()
                 break
-
-    # ------------------------------------------------------------------ #
-    #  Диалоги
-    # ------------------------------------------------------------------ #
 
     def _on_vm_dialog(self, _vm: Any, kind: str, payload: dict[str, Any]) -> None:
         if kind == 'result':

@@ -6,8 +6,6 @@ from kivy.clock import Clock
 from kivy.event import EventDispatcher
 from kivy.properties import DictProperty, NumericProperty, StringProperty
 
-from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.pacman.model.pacman_world import (
     PacmanGameOverEvent,
     PacmanStateChangedEvent,
@@ -15,6 +13,15 @@ from app_games.pacman.model.pacman_world import (
     RestartPacmanCommand,
     SetDirectionCommand,
 )
+from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
+
+_VEC_TO_DIR: dict[tuple[int, int], str] = {
+    (-1, 0): 'up',
+    (1, 0): 'down',
+    (0, -1): 'left',
+    (0, 1): 'right',
+}
 
 
 class PacmanViewModel(EventDispatcher):
@@ -68,8 +75,23 @@ class PacmanViewModel(EventDispatcher):
         self.level_key = lvl_key
         self._last_direction = None
 
-        TileWorldBuilder.build(self.world, lvl_spec, keep_progress=keep_progress)
+        WorldBuilder.build(self.world, lvl_spec, keep_progress=keep_progress)
+        self._bind_world_input()
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_step = self._on_input_step
+        ctrl.on_restart = lambda _w: self.restart_game()
+
+    def _on_input_step(self, _world: Any, _actor: Any, dr: int, dc: int) -> bool:
+        direction = _VEC_TO_DIR.get((dr, dc))
+        if direction is None:
+            return False
+        self.set_direction(direction)
+        return True
 
     def next_level(self) -> None:
         """Переключиться на следующий уровень из ``pacman.world``, сохранив очки и жизни."""
@@ -126,7 +148,6 @@ class PacmanViewModel(EventDispatcher):
 
     def _on_game_over(self, ev: PacmanGameOverEvent) -> None:
         if ev.won and self._current_idx + 1 < len(self._levels):
-            # Пройден не последний уровень — автоматически переходим на следующий
             self.status_key = 'pacman.status.win'
             self.status_args = {'score': ev.score}
             Clock.schedule_once(lambda _dt: self.next_level(), 0.75)

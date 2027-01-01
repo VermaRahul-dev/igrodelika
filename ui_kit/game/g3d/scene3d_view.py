@@ -26,9 +26,9 @@ import game_kit.go.components.door  # noqa: F401 - registers 'door' factory in G
 from asset_kit.manager.asset_manager import AssetManager
 from di.engine import Engine
 from game_kit.world.world import World
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from game_kit.worlds.world3d.collision_resolver3d import CollisionResolver3D
-from game_kit.worlds.world3d.input_controller import Player3DInputController
+from game_kit.inputs import Player3DInputController
 from graphic_kit.g3d.renderers.scene3d_renderer import Scene3DRenderer
 from input_kit.state import InputState
 
@@ -166,6 +166,21 @@ class Scene3dView(AutoSizeMixin, Widget):
         if id(world) == self._attached_world_id:
             return
         self._attached_world_id = id(world)
+
+        # 1. Подхватываем контроллер, созданный WorldBuilder / InputBuilder
+        if getattr(world, 'input', None) is not None:
+            self.controller = world.input
+            if self.follow_entity_id is None and getattr(self.controller, 'actor', None) is not None:
+                self.follow_entity_id = self.controller.actor.info.entity_id
+
+        # 2. Если follow_entity_id всё ещё не задан — берём цель активной камеры или 'player'
+        if self.follow_entity_id is None:
+            cam_target = getattr(getattr(world, 'active_camera', None), 'target', None)
+            if cam_target is not None:
+                self.follow_entity_id = cam_target.info.entity_id
+            elif world.entities.get('player') is not None:
+                self.follow_entity_id = 'player'
+
         world.update(0.0)
         self.renderer.attach_world(world)
         self._sync_camera_target()

@@ -3,41 +3,53 @@ shared:
   hazards_enabled: false
   tilesets: [sokoban_light, sokoban_dark]
   default_tileset: sokoban_dark
+
+  input:
+    type: grid
+    preset: turn_step
+    target: worker
+    
   object_types:
     explosion:
       entity_type: effect
+      footprint: [1, 1]
       scale: 1.3
       initial_state: boom
       auto_remove: true
       visuals: explosion
-      sounds: explosion
+      audio: { on_spawn: explosion }
 
     worker:
+      entity_type: unit
       kind: worker
+      footprint: [1, 1]
       #scale: 0.82
       speed: 4.0
       selectable: false
       show_route: false
       facing_mode: rotate
       facing_offset: -90
-      visuals: 
-        default: worker_idle 
-        idle: worker_idle 
-        walk:{frames: [worker_walk_0, worker_walk_1, worker_walk_2, worker_walk_3],  fps: 16}
-        push:{frames: [worker_push_0, worker_push_1],  fps: 8}
+      visuals:
+        default: worker_idle
+        idle: worker_idle
+        walk: { frames: [worker_walk_0, worker_walk_1, worker_walk_2, worker_walk_3], fps: 16 }
+        push: { frames: [worker_push_0, worker_push_1], fps: 8 }
+
     box:
+      entity_type: unit
       kind: box
+      footprint: [1, 1]
       speed: 4.0
       selectable: false
       show_route: false
       visuals:
         default: box
         on_target: box_ok
+
   layers:
-    shared:
-      default: 0
-    board: { z_index: 0 }
-    icons: { z_index: 1 }
+    board: { z_index: 0, default: 0 }
+    icons: { z_index: 1, default: 0 }
+
 
 worlds:
   level_1:

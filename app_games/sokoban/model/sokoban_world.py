@@ -4,10 +4,6 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-from game_kit import WorldCommand, WorldEvent
-from game_kit.worlds.tile.tile_object import TileGameObject
-from game_kit.worlds.tile.tile_world import TileWorld
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.sokoban.model.sokoban_core import (
     ICON_EMPTY,
     ICON_TARGET,
@@ -16,6 +12,10 @@ from app_games.sokoban.model.sokoban_core import (
     TILE_WALL,
     SokobanCore,
 )
+from game_kit.go.game_object import GameObject
+from game_kit.world.protocols import WorldCommand, WorldEvent
+from game_kit.world.world import World
+from game_kit.world.builder.world_builder import WorldBuilder
 
 _MOVE_QUEUE_MAXLEN = 2
 
@@ -68,22 +68,29 @@ class SokobanLevelDeadlockEvent(WorldEvent):
     pushes: int = 0
     can_undo: bool = False
 
-class SokobanWorld(TileWorld):
+class SokobanWorld(World):
     """Мир Сокобана на базе декларативного бандла sokoban.world."""
 
     def __init__(self, worlds_bundle: dict[str, dict[str, Any]], tileset_name: str = 'sokoban_dark') -> None:
-        super().__init__(team_count=1, selection_enabled=False)
+        super().__init__(mode='tile', team_count=1, selection_enabled=False)
         self.core = SokobanCore()
         self._worlds = worlds_bundle
         self.level_ids: list[str] = list(worlds_bundle.keys())
         self.level_index: int = 0
         self._tileset_name: str = tileset_name
         self._fx_seq: int = 0
-        self.box_objs: dict[tuple[int, int], TileGameObject] = {}
+        self.box_objs: dict[tuple[int, int], GameObject] = {}
         self._move_queue: deque[tuple[int, int]] = deque(maxlen=_MOVE_QUEUE_MAXLEN)
         self._held_dir: tuple[int, int] | None = None
 
         self.load_level(0)
+
+    @property
+    def map(self) -> Any:
+        tmap = self.active_map
+        if tmap is None:
+            raise RuntimeError('Active TileMap is not built yet.')
+        return tmap
 
     @property
     def level_count(self) -> int:
@@ -94,9 +101,9 @@ class SokobanWorld(TileWorld):
         return not (self.level_index + 1 >= len(self.level_ids))
 
     @property
-    def player_obj(self) -> TileGameObject | None:
+    def player_obj(self) -> GameObject | None:
         ent = self.entities.get('worker')
-        return ent if isinstance(ent, TileGameObject) else None
+        return ent if (ent is not None and not ent.destroyed) else None
 
     # ------------------------------------------------------------------ #
     #  Загрузка / рестарт
@@ -110,10 +117,14 @@ class SokobanWorld(TileWorld):
         self.box_objs.clear()
         self.level_index = max(0, min(len(self.level_ids) - 1, index))
         manifest = self._worlds[self.level_ids[self.level_index]]
-        TileWorldBuilder.build(self, manifest, default_tileset=self._tileset_name)
+        WorldBuilder.build(self, manifest, default_tileset=self._tileset_name)
 
         worker = self.player_obj
-        start_pos = (int(round(worker.row)), int(round(worker.col))) if worker else (1, 1)
+        start_pos = (
+            (int(round(worker.grid.row)), int(round(worker.grid.col)))
+            if (worker is not None and worker.grid is not None)
+            else (1, 1)
+        )
         self.core.load_from_map(self.map, start_pos)
         self._sync_level('reset')
         self._emit_state('reset')
@@ -125,20 +136,24 @@ class SokobanWorld(TileWorld):
         level_id = self.level_ids[self.level_index]
         manifest = self._worlds[level_id]
 
-        TileWorldBuilder.reset_layers_and_entities(
+        WorldBuilder.reset_layers_and_entities(
             self,
             manifest,
             clear_layers=('board', 'icons'),
         )
         worker = self.player_obj
-        start_pos = (int(round(worker.row)), int(round(worker.col))) if worker else (1, 1)
+        start_pos = (
+            (int(round(worker.grid.row)), int(round(worker.grid.col)))
+            if (worker is not None and worker.grid is not None)
+            else (1, 1)
+        )
         self.core.load_from_map(self.map, start_pos)
         self._sync_level('reset')
         self._emit_state('reset')
 
     def set_tileset(self, tileset_name: str) -> None:
         self._tileset_name = tileset_name
-        if self.map is not None:
+        if self.maps and self.map is not None:
             self.map.set_tileset(tileset_name)
 
     # ------------------------------------------------------------------ #
@@ -146,14 +161,12 @@ class SokobanWorld(TileWorld):
     # ------------------------------------------------------------------ #
 
     def update_world(self, dt: float) -> None:
-        super().update_world(dt)
-
         if not self.maps or self.core.level_completed:
             return
 
         worker = self.player_obj
-        if worker is not None and not worker.is_moving_grid:
-            if worker.state != 'idle':
+        if worker is not None and worker.grid is not None and not worker.grid.is_moving_grid:
+            if worker.visual2d is not None and worker.visual2d.state != 'idle':
                 self._set_worker_state(worker, 'idle')
 
             if self._move_queue:
@@ -164,7 +177,7 @@ class SokobanWorld(TileWorld):
                 self._apply_move(dr, dc)
 
         for pos, box_obj in self.box_objs.items():
-            if not box_obj.is_moving_grid:
+            if box_obj.grid is not None and not box_obj.grid.is_moving_grid:
                 self._update_box_visual(box_obj, pos)
 
     # ------------------------------------------------------------------ #
@@ -191,7 +204,7 @@ class SokobanWorld(TileWorld):
             return
 
         worker = self.player_obj
-        if worker is not None and worker.is_moving_grid:
+        if worker is not None and worker.grid is not None and worker.grid.is_moving_grid:
             self._move_queue.append((dr, dc))
             return
 
@@ -238,26 +251,32 @@ class SokobanWorld(TileWorld):
     #  Синхронизация визуала (рабочий + объекты ящиков box)
     # ------------------------------------------------------------------ #
 
-    def _set_worker_state(self, worker: TileGameObject, desired: str) -> None:
-        if desired in worker.visuals:
-            worker.state = desired
-        elif 'default' in worker.visuals:
-            worker.state = 'default'
+    def _set_worker_state(self, worker: GameObject, desired: str) -> None:
+        if worker.visual2d is None:
+            return
+        if desired in worker.visual2d.visuals:
+            worker.visual2d.state = desired
+        elif 'default' in worker.visual2d.visuals:
+            worker.visual2d.state = 'default'
 
-    def _update_box_visual(self, box_obj: TileGameObject, pos: tuple[int, int]) -> None:
+    def _update_box_visual(self, box_obj: GameObject, pos: tuple[int, int]) -> None:
+        if box_obj.visual2d is None:
+            return
         target_state = 'on_target' if pos in self.core.targets else 'default'
-        if target_state in box_obj.visuals:
-            box_obj.state = target_state
+        if target_state in box_obj.visual2d.visuals:
+            box_obj.visual2d.state = target_state
 
     def _rebuild_box_entities(self) -> None:
         for obj in self.box_objs.values():
-            self.remove_entity(obj.entity_id)
+            if not obj.destroyed:
+                obj.destroy(self)
         self.box_objs.clear()
 
         for r, c in self.core.boxes:
             box_obj = self.spawn_entity('box', row=float(r), col=float(c))
-            if isinstance(box_obj, TileGameObject):
-                box_obj.teleport(r, c)
+            if box_obj is not None:
+                if box_obj.grid is not None:
+                    box_obj.grid.teleport(float(r), float(c))
                 self._update_box_visual(box_obj, (r, c))
                 self.box_objs[(r, c)] = box_obj
 
@@ -266,7 +285,7 @@ class SokobanWorld(TileWorld):
             self._fx_seq += 1
             self.spawn_entity(
                 'explosion',
-                entity_id=f'soko_fx_{self._fx_seq}',
+                id=f'soko_fx_{self._fx_seq}',
                 row=float(r),
                 col=float(c),
             )
@@ -296,16 +315,17 @@ class SokobanWorld(TileWorld):
             box_obj = self.box_objs.pop(old_box_pos, None)
             if box_obj is not None:
                 self.box_objs[new_box_pos] = box_obj
-                box_obj.move_grid_step(dr, dc)
+                if box_obj.grid is not None:
+                    box_obj.grid.move_grid_step(dr, dc)
 
         worker = self.player_obj
-        if worker is not None:
+        if worker is not None and worker.grid is not None:
             if is_instant:
-                worker.teleport(pr, pc)
+                worker.grid.teleport(float(pr), float(pc))
                 self._set_worker_state(worker, 'idle')
             else:
                 self._set_worker_state(worker, 'push' if did_push else 'walk')
-                worker.move_grid_step(dr, dc)
+                worker.grid.move_grid_step(dr, dc)
 
     def _emit_state(self, step_event: str) -> None:
         remaining = len(self.core.targets - self.core.boxes)

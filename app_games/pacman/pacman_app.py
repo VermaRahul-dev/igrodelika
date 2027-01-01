@@ -11,25 +11,26 @@ Config.set('input', 'mouse', 'mouse,disable_multitouch')
 
 from kivy.app import App
 
-from ui_kit import Theme, UI
 from app_games.pacman.view.pacman_screen import PacmanScreen
 from app_games.pacman.viewmodel.pacman_vm import PacmanViewModel
-
+from ui_kit import Theme, UI
 
 class PacmanApp(App):
     def build(self) -> PacmanScreen:
         self._preload_assets()
-        self.title = mgr.tr("app.title")
+        self.title = mgr.tr('app.title')
         self.vm = PacmanViewModel(assets=mgr)
         UI.apply_theme(Theme(seed='#FBC02D', mode='dark'))
         return PacmanScreen(vm=self.vm)
 
     def _preload_assets(self) -> None:
-        """Single entry point for preloading demo assets into AssetManager cache."""
+        """Single entry point for preloading game assets into AssetManager cache."""
         mgr.load_lang('ui')
-        mgr.load_bundle('explosion')        
-        mgr.load_sound('explosion')
-        mgr.load_world_bundle('pacman')        
+        mgr.load_bundle('explosion')
+        mgr.load_sound_pool('explosion', channels=4, scope=CacheScope.SHARED)
+        mgr.load_ai('pacman_ghost', scope=CacheScope.SHARED)
+        mgr.load_tileset('pacman_classic', scope=CacheScope.SHARED)
+        mgr.load_bundle('pacman')
 
 if __name__ == '__main__':
     PacmanApp().run()

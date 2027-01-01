@@ -5,6 +5,7 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from app_games.bomberman.viewmodel.bomberman_vm import BombermanViewModel
 from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
@@ -13,11 +14,9 @@ from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from app_games.bomberman.viewmodel.bomberman_vm import BombermanViewModel
-
 
 class BombermanScreen(StyledBoxLayout):
-    """Экран Бомбермена: управление через InputState (стрелки/WASD + Space или свайпы/тап)."""
+    """Экран Бомбермена: управление через `world.input` (стрелки/WASD + Space или свайпы)."""
 
     def __init__(self, vm: BombermanViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -30,8 +29,6 @@ class BombermanScreen(StyledBoxLayout):
             **kwargs,
         )
         self.vm = vm
-        self._move_cd: float = 0.0
-        self._pointer_start: tuple[float, float] | None = None
         self._build_toolbar()
         self._build_hud()
         self._build_board_area()
@@ -85,7 +82,7 @@ class BombermanScreen(StyledBoxLayout):
             size_y=dp(84),
         )
 
-        # 1. Блок Счёта (style='' — прозрачный контейнер)
+        # 1. Блок Счёта
         score_box = StyledBoxLayout(
             orientation='vertical',
             align_items='center',
@@ -222,8 +219,6 @@ class BombermanScreen(StyledBoxLayout):
 
         self.add_widget(hud)
 
-
-
     def _build_board_area(self) -> None:
         self.game_map = TileMapView(
             world=self.vm.world,
@@ -307,47 +302,18 @@ class BombermanScreen(StyledBoxLayout):
         ).open()
 
     def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+
         if any(isinstance(w, StyledPopup) for w in Window.children):
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             return
 
-        if state.is_key_just_pressed('space') or state.is_key_just_pressed('enter'):
-            self.vm.place_bomb()
-
-        # Мгновенный шаг при первом нажатии клавиши
-        just_dr, just_dc = 0, 0
-        if state.is_key_just_pressed('up') or state.is_key_just_pressed('w'):
-            just_dr = -1
-        elif state.is_key_just_pressed('down') or state.is_key_down('s') and state.is_key_just_pressed('s'):
-            just_dr = 1
-        elif state.is_key_just_pressed('left') or state.is_key_just_pressed('a'):
-            just_dc = -1
-        elif state.is_key_just_pressed('right') or state.is_key_just_pressed('d'):
-            just_dc = 1
-
-        if just_dr != 0 or just_dc != 0:
-            self.vm.move(just_dr, just_dc)
-            self._move_cd = 0.16
-            return
-
-        # Плавное продолжение шага при удержании клавиши
-        self._move_cd = max(0.0, self._move_cd - dt)
-        if self._move_cd > 0.0:
-            return
-
-        dr, dc = 0, 0
-        if state.is_key_down('up') or state.is_key_down('w'):
-            dr = -1
-        elif state.is_key_down('down') or state.is_key_down('s'):
-            dr = 1
-        elif state.is_key_down('left') or state.is_key_down('a'):
-            dc = -1
-        elif state.is_key_down('right') or state.is_key_down('d'):
-            dc = 1
-
-        if dr != 0 or dc != 0:
-            self.vm.move(dr, dc)
-            self._move_cd = 0.14
-
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
     def _show_rules_popup(self) -> None:
         StyledPopup(

@@ -5,15 +5,16 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from app_games.tanks.viewmodel.tanks_vm import TanksViewModel
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
+from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
 from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
-from app_games.tanks.viewmodel.tanks_vm import TanksViewModel
-from input_kit.state import InputState
+
 
 class TanksScreen(StyledBoxLayout):
     """Экран «Танчиков»: плавное движение (удержание клавиш / виртуальный стик) и стрельба."""
@@ -29,15 +30,11 @@ class TanksScreen(StyledBoxLayout):
             **kwargs,
         )
         self.vm = vm
-        self._dir_stack: list[str] = []
-        self._touch_start: tuple[float, float] | None = None
-        self._active_stick_id: int | None = None
 
         self._build_toolbar()
         self._build_hud()
         self._build_board_area()
         self._bind_viewmodel()
-        
 
     def _build_toolbar(self):
         top_bar = StyledToolBar(height=dp(48), tool_action=self._on_toolbar_action)
@@ -135,21 +132,19 @@ class TanksScreen(StyledBoxLayout):
         self.game_map = TileMapView(
             world=self.vm.world,
             cell_size=36.0,
-            #spacing=1.0,
             background_color=self.vm.current_bg_color,
-            background_shader = 'cloud_shadows',
+            background_shader='cloud_shadows',
             selection_mode='none',
             box_select_button='none',
             pan_button='none',
             camera_follow_selection=False,
             auto_fit=True,
             auto_tick=True,
-            input_handler=lambda _dt, state: self._process_input(state),
+            input_handler=self._process_input,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
             show_grid=False,
-           
         )
         self.add_widget(self.game_map)
 
@@ -185,74 +180,21 @@ class TanksScreen(StyledBoxLayout):
         UI.apply_theme(Theme(seed=seed, mode=mode))
         self.game_map.background_color = bg_color
 
+    def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.stick_threshold_px = float(dp(16))
 
-    # ------------------------------------------------------------------ #
-    #  Управление через Engine.inputs: стек направлений + виртуальный стик
-    # ------------------------------------------------------------------ #
-
-    def _process_input(self, state: InputState) -> None:
         if any(isinstance(w, StyledPopup) for w in Window.children):
-            if self._dir_stack:
-                self._dir_stack.clear()
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
                 self.vm.set_move_direction(None)
             return
 
-        # 1. Клавиатура: обновляем стек направлений (последняя нажатая имеет приоритет)
-        dir_keys = (
-            ('up', ('up', 'w')),
-            ('down', ('down', 's')),
-            ('left', ('left', 'a')),
-            ('right', ('right', 'd')),
-        )
-        stack_changed = False
-        for direction, keys in dir_keys:
-            if any(state.is_key_just_pressed(k) for k in keys):
-                if direction not in self._dir_stack:
-                    self._dir_stack.append(direction)
-                    stack_changed = True
-            if any(state.is_key_just_released(k) for k in keys):
-                if not any(state.is_key_down(k) for k in keys) and direction in self._dir_stack:
-                    self._dir_stack.remove(direction)
-                    stack_changed = True
-
-        if stack_changed:
-            self.vm.set_move_direction(self._dir_stack[-1] if self._dir_stack else None)
-
-        # Выстрел по пробелу
-        if state.is_key_just_pressed('space'):
-            self.vm.fire()
-
-        # 2. Виртуальный стик (перетаскивание) и выстрел по короткому тапу
-        for ptr in state.pointers.values():
-            if ptr.button != 0:
-                continue
-
-            if ptr.just_pressed:
-                kivy_y = Window.height - ptr.y
-                if self.game_map.collide_point(ptr.x, kivy_y):
-                    self._touch_start = (ptr.x, ptr.y)
-                continue
-
-            if self._touch_start is None:
-                continue
-
-            dx = ptr.x - self._touch_start[0]
-            dy = ptr.y - self._touch_start[1]
-            moved = max(abs(dx), abs(dy)) >= dp(16)
-
-            if ptr.just_released:
-                if not moved:
-                    self.vm.fire()
-                self._touch_start = None
-                if not self._dir_stack:
-                    self.vm.set_move_direction(None)
-            elif moved:
-                if abs(dx) > abs(dy):
-                    self.vm.set_move_direction('right' if dx >= 0 else 'left')
-                else:
-                    # В InputState ось Y направлена вниз, поэтому dy < 0 — вверх
-                    self.vm.set_move_direction('up' if dy < 0 else 'down')
-            break
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
     def _on_vm_dialog(self, _vm: Any, kind: str, payload: dict[str, Any]):
         if kind == 'result':

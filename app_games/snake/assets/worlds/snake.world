@@ -7,20 +7,28 @@ tilesets: [snake_dark, snake_light]
 default_tileset: snake_dark
 background_shader: fireflies
 
+input:
+  type: grid
+  preset: arcade_flow
+  target: false
+  buffer_ttl: 0.22
+
 object_types:
   snake_head:
     entity_type: unit
+    footprint: [1, 1]
     scale: 0.88
     show_route: false
     visuals: mdi:pac-man
 
   explosion:
     entity_type: effect
+    footprint: [1, 1]
     scale: 2.2
     initial_state: boom
     auto_remove: true
     visuals: explosion
-    sounds: explosion
+    audio: { on_spawn: explosion }
 
 layers:
   board: { z_index: 0, default: 0 }

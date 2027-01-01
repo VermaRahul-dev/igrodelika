@@ -6,6 +6,13 @@ world:
   tilesets: [tetris_light, tetris_dark]
   default_tileset: tetris_dark
 
+  input:
+    type: grid
+    preset: turn_step
+    target: false
+    repeat_delay: 0.17
+    repeat_interval: 0.05
+
   object_types:
     piece_I:
       entity_type: piece
@@ -81,14 +88,14 @@ world:
 
     line_fx:
       entity_type: effect
+      footprint: [1, 1]
       scale: 1.15
       initial_state: boom
       auto_remove: true
+      audio: { on_spawn: explosion }
       visuals:
         boom: explosion
 
   layers:
-    shared:
-      default: 0
-    board: { z_index: 0 }
-    locked: { z_index: 1, shader: shimmer }
+    board: { z_index: 0, default: 0 }
+    locked: { z_index: 1, default: 0, shader: shimmer }

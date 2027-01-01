@@ -5,18 +5,18 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from app_games.tetris.viewmodel.tetris_vm import TetrisViewModel
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
+from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
 from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
-from app_games.tetris.viewmodel.tetris_vm import TetrisViewModel
-from input_kit.state import InputState
 
 class TetrisScreen(StyledBoxLayout):
-    """Экран Тетриса: вёрстка, управление (клавиатура + тап/свайп) и подписка на ViewModel."""
+    """Экран Тетриса: вёрстка, управление через `world.input` и подписка на ViewModel."""
 
     def __init__(self, vm: TetrisViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -29,14 +29,11 @@ class TetrisScreen(StyledBoxLayout):
             **kwargs,
         )
         self.vm = vm
-        self._touch_start: tuple[float, float] | None = None
-        self._touch_moved: bool = False
-        self._repeat_timers: dict[str, float] = {}
+
         self._build_toolbar()
         self._build_hud()
         self._build_board_area()
         self._bind_viewmodel()
-       
 
     def _build_toolbar(self) -> None:
         top_bar = StyledToolBar(height=dp(48), tool_action=self._on_toolbar_action)
@@ -87,7 +84,6 @@ class TetrisScreen(StyledBoxLayout):
             size_y='auto',
         )
 
-        # Слева — счёт
         self.score_display = StyledSegmentDisplay(
             display_text=self.vm.score_text,
             render_mode='led_red',
@@ -98,7 +94,6 @@ class TetrisScreen(StyledBoxLayout):
 
         hud.add_widget(StyledBoxLayout(size_x='fill', size_y=1))
 
-        # По центру — смайлик рестарта
         self.face_btn = StyledButton(
             text='',
             icon=self.vm.face_icon,
@@ -113,7 +108,6 @@ class TetrisScreen(StyledBoxLayout):
 
         hud.add_widget(StyledBoxLayout(size_x='fill', size_y=1))
 
-        # Справа — количество собранных линий
         self.lines_display = StyledSegmentDisplay(
             display_text=self.vm.lines_text,
             render_mode='led_red',
@@ -190,98 +184,23 @@ class TetrisScreen(StyledBoxLayout):
 
     @staticmethod
     def _grid_color_for_mode(mode: str) -> tuple[float, float, float, float]:
-        # В тёмной теме — чёткие светло-серые линии; в светлой — контрастные графитовые
         return (1.0, 1.0, 1.0, 0.22) if mode == 'dark' else (0.12, 0.14, 0.20, 0.28)
 
-
-    # ------------------------------------------------------------------ #
-    #  Управление через Engine.inputs: клавиатура (с автоповтором) + тап/свайп
-    # ------------------------------------------------------------------ #
-
-    def _check_repeatable(
-        self,
-        dt: float,
-        state: InputState,
-        action: str,
-        keys: tuple[str, ...],
-        initial_delay: float = 0.16,
-        repeat_interval: float = 0.045,
-    ) -> bool:
-        if any(state.is_key_just_pressed(k) for k in keys):
-            self._repeat_timers[action] = initial_delay
-            return True
-        if any(state.is_key_down(k) for k in keys):
-            rem = self._repeat_timers.get(action, initial_delay) - dt
-            if rem <= 0.0:
-                self._repeat_timers[action] = repeat_interval
-                return True
-            self._repeat_timers[action] = rem
-        else:
-            self._repeat_timers.pop(action, None)
-        return False
-
     def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.swipe.threshold_px = float(dp(24))
+        ctrl.swipe.continuous = True
+
         if any(isinstance(w, StyledPopup) for w in Window.children):
-            self._repeat_timers.clear()
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             return
 
-        # 1. Клавиатура: одиночные нажатия (поворот и Hard Drop)
-        if state.is_key_just_pressed('up') or state.is_key_just_pressed('w'):
-            self.vm.rotate()
-        if state.is_key_just_pressed('space'):
-            self.vm.hard_drop()
-
-        # Удерживаемые клавиши с мягким автоповтором (DAS/ARR)
-        if self._check_repeatable(dt, state, 'left', ('left', 'a')):
-            self.vm.move_left()
-        if self._check_repeatable(dt, state, 'right', ('right', 'd')):
-            self.vm.move_right()
-        if self._check_repeatable(dt, state, 'down', ('down', 's'), initial_delay=0.08, repeat_interval=0.04):
-            self.vm.soft_drop()
-
-        # 2. Тач / мышь: свайпы по клеткам, быстрый свайп вниз и поворот по короткому тапу
-        step_px = dp(24)
-        for ptr in state.pointers.values():
-            if ptr.button != 0:
-                continue
-
-            if ptr.just_pressed:
-                kivy_y = Window.height - ptr.y
-                if self.game_map.collide_point(ptr.x, kivy_y):
-                    self._touch_start = (ptr.x, ptr.y)
-                    self._touch_moved = False
-                continue
-
-            if self._touch_start is None:
-                continue
-
-            if ptr.just_released:
-                if not self._touch_moved:
-                    self.vm.rotate()
-                self._touch_start = None
-                self._touch_moved = False
-                continue
-
-            dx = ptr.x - self._touch_start[0]
-            dy = ptr.y - self._touch_start[1]
-
-            if abs(dx) >= step_px:
-                self._touch_moved = True
-                if dx > 0:
-                    self.vm.move_right()
-                else:
-                    self.vm.move_left()
-                self._touch_start = (ptr.x, self._touch_start[1])
-            # В InputState ось Y растет вниз, поэтому свайп вниз — это dy >= step_px
-            elif dy >= step_px:
-                self._touch_moved = True
-                self.vm.soft_drop()
-                self._touch_start = (self._touch_start[0], ptr.y)
-            break
-
-    # ------------------------------------------------------------------ #
-    #  Модальные окна
-    # ------------------------------------------------------------------ #
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
     def _on_vm_dialog(self, _vm: Any, kind: str, payload: dict[str, Any]) -> None:
         if kind == 'result':

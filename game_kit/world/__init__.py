@@ -25,7 +25,7 @@ from .protocols import (
 )
 from .components.registry import EntityRegistry
 from .world import World
-from .world_builder import WorldBuilder, deep_merge_spec
+from .builder.world_builder import WorldBuilder, deep_merge_spec
 
 __all__ = [
     'BaseCollisionResolver',

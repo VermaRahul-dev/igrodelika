@@ -11,6 +11,7 @@ from game_kit.go.components.physics_body import PhysicsBody
 from game_kit.go.game_object import GameObject
 from math_kit import Collider3D, Transform
 
+
 @dataclass(slots=True)
 class DoorComponent:
     """Interactive 3D door modifier supporting swing, slide_side, slide_up, double_slide & revolving doors."""
@@ -146,6 +147,8 @@ class DoorComponent:
         custom_model = cfg.get('model')
         if door_type == 'swing':
             m = custom_model or ArchitectureFactory.door_leaf(w, h, t, pivot='hinge', texture=tex, color=color)
+            # build_box_mesh(pivot='hinge') даёт origin на петлях (X=0), створка в +X (0..w).
+            # Ставим origin (петли) на левый край проёма: -w/2 от центра якоря.
             start_pos = comp._local_to_world(-w * 0.5, 0.0, 0.0)
             col = cls.build_leaf_collider(door_type, w, h, t, model=m)
         elif door_type in ('slide_side', 'slide_up'):
@@ -202,7 +205,6 @@ class DoorComponent:
             comp.set_progress(obj, initial_progress, instant=True)
 
         return obj
-
 
     def open(self) -> None:
         self.is_open = True
@@ -329,14 +331,16 @@ class DoorComponent:
         if self.door_type == 'swing':
             owner.transform.ry = self.base_yaw + self._active_open_angle * t
         elif self.door_type == 'slide_side':
-            shift_x = self.slide_dir * (self.door_width * 0.92) * t
+            # сдвиг больше ширины створки, чтобы она полностью уходила за проём
+            shift_x = self.slide_dir * (self.door_width * 1.10) * t
             owner.transform.set_pos(*self._local_to_world(shift_x, 0.0, 0.0))
         elif self.door_type == 'slide_up':
-            shift_y = (self.door_height * 0.92) * t
+            # поднимаем выше высоты проёма
+            shift_y = (self.door_height * 1.10) * t
             owner.transform.set_pos(*self._local_to_world(0.0, shift_y, 0.0))
         elif self.door_type == 'double_slide':
             half_w = self.door_width * 0.5
-            travel = half_w * 0.90 * t
+            travel = half_w * 1.05 * t
             owner.transform.set_pos(*self._local_to_world(-(half_w * 0.5 + travel), 0.0, 0.0))
             if self._second_leaf is not None:
                 self._second_leaf.transform.set_pos(*self._local_to_world(half_w * 0.5 + travel, 0.0, 0.0))
@@ -349,7 +353,25 @@ class DoorComponent:
         if self._second_leaf is not None:
             leaves.append(self._second_leaf)
 
-        static_cols = getattr(world.collision, 'static_colliders', ())
+        static_cols = getattr(world.collision, 'static_colliders', ()) or ()
+
+        def _is_blocked_by_static(ent_col: Any, tf: Any) -> bool:
+            for scol in static_cols:
+                if scol is None:
+                    continue
+                # CollisionResolver3D.static_colliders — список AABB3D-кортежей;
+                # на случай Collider3D-объектов тоже поддерживаем.
+                if isinstance(scol, tuple):
+                    hit = ent_col.collide_aabb(tf, scol)[0]
+                    if hit:
+                        return True
+                else:
+                    if getattr(scol, 'is_trigger', False):
+                        continue
+                    hit = ent_col.collide(tf, scol, Transform())[0]
+                    if hit:
+                        return True
+            return False
 
         for ent in world.entities:
             if ent.destroyed or ent is owner or ent is self._second_leaf or 'door' in ent.info.tags:
@@ -384,11 +406,7 @@ class DoorComponent:
                 ent.transform.tx = old_x + hx * depth
                 ent.transform.tz = old_z + hz * depth
 
-                blocked_by_wall = any(
-                    scol is not None and not scol.is_trigger and ent_col.collide_aabb(ent.transform, scol)[0]
-                    for scol in static_cols
-                )
-                if blocked_by_wall:
+                if _is_blocked_by_static(ent_col, ent.transform):
                     ent.transform.tx = old_x
                     ent.transform.tz = old_z
                     return True
@@ -444,6 +462,7 @@ class DoorComponent:
                 self.target_progress = self.progress
         else:
             self.is_jammed = False
+
 
 GameObjectBuilder.register('door', DoorComponent.build)
 

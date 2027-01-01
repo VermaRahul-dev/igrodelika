@@ -5,18 +5,25 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from di.engine import Engine
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledButton, StyledLabel, Theme, UI
 from ui_kit.dialogs.styled_popup import StyledPopup
+from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
 from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from ui_kit.dialogs.theme_picker_dialog import ThemePickerDialog
 from viewmodel.battleship_vm import BattleshipViewModel
 
+_BTN_NAMES: dict[int, str] = {
+    0: 'left',
+    1: 'middle',
+    2: 'right',
+}
 
 class BattleshipScreen(StyledBoxLayout):
-    """Экран Морского боя: два поля 10x10 рядом, расстановка кораблей и стрельба."""
+    """Экран Морского боя: два поля 10x10 рядом, расстановка кораблей и стрельба через InputState."""
 
     def __init__(self, vm: BattleshipViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -35,7 +42,7 @@ class BattleshipScreen(StyledBoxLayout):
         self._build_setup_bar()
         self._build_boards_area()
         self._bind_viewmodel()
-        self._bind_input()
+        self._start_loop()
 
     def _build_toolbar(self) -> None:
         top_bar = StyledToolBar(height=dp(48), tool_action=self._on_toolbar_action)
@@ -73,6 +80,64 @@ class BattleshipScreen(StyledBoxLayout):
             style='outlined-button',
         )
         self.add_widget(top_bar)
+
+    def _start_loop(self) -> None:
+        Engine.loop.target_fps = 60.0
+        Engine.loop.set_tick_callback(self._on_frame_tick)
+        Engine.loop.start()
+
+    def _on_frame_tick(self, dt: float, state: InputState) -> None:
+        clamped_dt = min(dt, 0.1)
+        self._process_input(clamped_dt, state)
+        self.player_map.update(clamped_dt)
+        self.enemy_map.update(clamped_dt)
+
+    def _process_input(self, dt: float, state: InputState) -> None:
+        p_ctrl = getattr(self.vm.player_world, 'input', None)
+        e_ctrl = getattr(self.vm.enemy_world, 'input', None)
+
+        if any(isinstance(w, StyledPopup) for w in Window.children):
+            for ctrl in (p_ctrl, e_ctrl):
+                if ctrl is not None and ctrl.enabled:
+                    ctrl.reset()
+                    ctrl.enabled = False
+            return
+
+        if p_ctrl is not None:
+            p_ctrl.enabled = self.vm.is_setup_phase
+            if p_ctrl.enabled:
+                p_ctrl.update(dt, self.vm.player_world, state, view=self.player_map)
+
+        if e_ctrl is not None:
+            e_ctrl.enabled = not self.vm.is_setup_phase
+            if e_ctrl.enabled:
+                e_ctrl.update(dt, self.vm.enemy_world, state, view=self.enemy_map)
+
+        if self.vm.is_setup_phase and self.vm.has_holding_ship:
+            mx, my = state.mouse_pos
+            kivy_my = Window.height - my
+            if self.player_map.collide_point(mx, kivy_my):
+                row_f, col_f = self.player_map.screen_to_world(mx, kivy_my)
+                r, c = int(row_f), int(col_f)
+                if 0 <= r < 10 and 0 <= c < 10:
+                    self.vm.on_player_board_hover(r, c)
+
+        for ptr in state.pointers.values():
+            if not ptr.just_pressed:
+                continue
+            kivy_y = Window.height - ptr.y
+            if self.player_map.collide_point(ptr.x, kivy_y):
+                row_f, col_f = self.player_map.screen_to_world(ptr.x, kivy_y)
+                r, c = int(row_f), int(col_f)
+                if 0 <= r < 10 and 0 <= c < 10:
+                    self.vm.on_player_board_click(r, c, button=_BTN_NAMES.get(ptr.button, 'left'))
+                break
+            if self.enemy_map.collide_point(ptr.x, kivy_y) and ptr.button == 0:
+                row_f, col_f = self.enemy_map.screen_to_world(ptr.x, kivy_y)
+                r, c = int(row_f), int(col_f)
+                if 0 <= r < 10 and 0 <= c < 10:
+                    self.vm.on_enemy_board_click(r, c)
+                break
 
     def _build_hud(self) -> None:
         hud = StyledBoxLayout(
@@ -187,14 +252,15 @@ class BattleshipScreen(StyledBoxLayout):
         self.player_map = TileMapView(
             world=self.vm.player_world,
             cell_size=30.0,
-            spacing=1.5,
+            spacing=0.0,
+            show_grid=True,
             background_color=self.vm.current_bg_color,
             selection_mode='none',
             box_select_button='none',
             pan_button='middle',
             camera_follow_selection=False,
             auto_fit=True,
-            auto_tick=True,
+            auto_tick=False,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
@@ -209,14 +275,15 @@ class BattleshipScreen(StyledBoxLayout):
         self.enemy_map = TileMapView(
             world=self.vm.enemy_world,
             cell_size=30.0,
-            spacing=1.5,
+            spacing=0.0,
+            show_grid=True,
             background_color=self.vm.current_bg_color,
             selection_mode='none',
             box_select_button='none',
             pan_button='middle',
             camera_follow_selection=False,
             auto_fit=True,
-            auto_tick=True,
+            auto_tick=False,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
@@ -226,7 +293,6 @@ class BattleshipScreen(StyledBoxLayout):
         boards_row.add_widget(left_col)
         boards_row.add_widget(right_col)
         self.add_widget(boards_row)
-
 
     def _bind_viewmodel(self) -> None:
         self.vm.bind(
@@ -265,53 +331,6 @@ class BattleshipScreen(StyledBoxLayout):
         UI.apply_theme(Theme(seed=seed, mode=mode))
         self.player_map.background_color = bg_color
         self.enemy_map.background_color = bg_color
-
-    def _bind_input(self) -> None:
-        Window.bind(on_key_down=self._on_key_down, mouse_pos=self._on_mouse_pos)
-        self.player_map.bind(on_touch_down=self._on_player_touch)
-        self.enemy_map.bind(on_touch_down=self._on_enemy_touch)
-
-    def _on_key_down(self, _window: Any, key: int, scancode: int, *_args: Any) -> bool:
-        if any(isinstance(w, StyledPopup) for w in Window.children):
-            return False
-        if key in (114, 1082) or scancode == 21:  # R / К
-            self.vm.rotate_ship()
-            return True
-        return False
-
-    def _on_mouse_pos(self, _window: Any, pos: tuple[float, float]) -> None:
-        if not self.vm.is_setup_phase or not self.vm.has_holding_ship:
-            return
-        local_pos = self.player_map.to_widget(*pos)
-        if not self.player_map.collide_point(*local_pos):
-            return
-        row_f, col_f = self.player_map.screen_to_world(*local_pos)
-        r, c = int(row_f), int(col_f)
-        if 0 <= r < 10 and 0 <= c < 10:
-            self.vm.on_player_board_hover(r, c)
-
-    def _on_player_touch(self, widget: Any, touch: Any) -> bool:
-        if not widget.collide_point(*touch.pos):
-            return False
-        row_f, col_f = self.player_map.screen_to_world(*touch.pos)
-        r, c = int(row_f), int(col_f)
-        if 0 <= r < 10 and 0 <= c < 10:
-            btn = getattr(touch, 'button', 'left') or 'left'
-            self.vm.on_player_board_click(r, c, button=btn)
-            return True
-        return False
-
-    def _on_enemy_touch(self, widget: Any, touch: Any) -> bool:
-        if not widget.collide_point(*touch.pos):
-            return False
-        if getattr(touch, 'button', 'left') not in ('left', None):
-            return False
-        row_f, col_f = self.enemy_map.screen_to_world(*touch.pos)
-        r, c = int(row_f), int(col_f)
-        if 0 <= r < 10 and 0 <= c < 10:
-            self.vm.on_enemy_board_click(r, c)
-            return True
-        return False
 
     def _on_vm_dialog(self, _vm: Any, kind: str, payload: dict[str, Any]) -> None:
         if kind == 'result':

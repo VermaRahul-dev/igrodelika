@@ -6,11 +6,7 @@ from kivy.clock import Clock
 from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, NumericProperty, StringProperty
 
-from asset_kit.asset_cache import CacheScope
-from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.bomberman.model.bomberman_world import (
-    BombermanBoomEvent,
     BombermanGameOverEvent,
     BombermanStateChangedEvent,
     BombermanWorld,
@@ -18,6 +14,9 @@ from app_games.bomberman.model.bomberman_world import (
     PlaceBombCommand,
     RestartBombermanCommand,
 )
+from asset_kit.asset_cache import CacheScope
+from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
 
 
 class BombermanViewModel(EventDispatcher):
@@ -44,8 +43,9 @@ class BombermanViewModel(EventDispatcher):
         self.assets = assets
         self.lang = assets.lang or 'en'
 
-        self._boom = self.assets.load_sound_pool('explosion', channels=4)
-        world_manifest = self.assets.load_world_bundle('bomberman', scope=CacheScope.SHARED)
+        bundle = self.assets.load_bundle('bomberman', scope=CacheScope.SHARED)
+        worlds_dict = bundle.get('worlds', {})
+        world_manifest = next(iter(worlds_dict.values()), bundle)
 
         self._tilesets: dict[str, dict[str, Any]] = {
             'light': self.assets.load_tileset('bomberman_light', scope=CacheScope.SHARED),
@@ -53,17 +53,25 @@ class BombermanViewModel(EventDispatcher):
         }
 
         self.world = BombermanWorld()
-        TileWorldBuilder.build(
+        WorldBuilder.build(
             self.world,
             world_manifest,
             default_tileset=f'bomberman_{self.mode}',
         )
+        self._bind_world_input()
 
         self.world.on(BombermanStateChangedEvent, self._on_state_changed)
-        self.world.on(BombermanBoomEvent, self._on_boom)
         self.world.on(BombermanGameOverEvent, self._on_game_over)
 
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_step = lambda _w, _a, dr, dc: self.move(dr, dc)
+        ctrl.on_action = lambda _w, _a: self.place_bomb()
+        ctrl.on_restart = lambda _w: self.restart_game()
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass
@@ -127,9 +135,6 @@ class BombermanViewModel(EventDispatcher):
         else:
             self.status_key = 'bomberman.status.playing'
             self.status_args = {'level': ev.level, 'bombs': ev.max_bombs, 'range': ev.blast_range}
-
-    def _on_boom(self, _ev: BombermanBoomEvent) -> None:
-        self._boom.play()
 
     def _on_game_over(self, ev: BombermanGameOverEvent) -> None:
         self.display_blinking = True

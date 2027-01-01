@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from game_kit.worlds.world3d.camera3d import Camera3D
 from game_kit.worlds.world3d.object_builder import Object3DBuilder
 

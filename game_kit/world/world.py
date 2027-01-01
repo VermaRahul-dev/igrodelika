@@ -95,13 +95,13 @@ class World:
             self.fog.clear()
 
     def spawn_entity(self, type_name: str, **overrides: Any) -> Any:
-        from .world_builder import WorldBuilder
+        from .builder.world_builder import WorldBuilder
 
         builder_cls = self._builder_cls or WorldBuilder
         return builder_cls.spawn_entity(self, type_name, **overrides)
 
     def respawn(self, objects_spec: list[dict[str, Any]] | None = None) -> None:
-        from .world_builder import WorldBuilder
+        from .builder.world_builder import WorldBuilder
 
         builder_cls = self._builder_cls or WorldBuilder
         spec = objects_spec if objects_spec is not None else (

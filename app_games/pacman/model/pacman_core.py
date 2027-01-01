@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import random
-
 DIRECTIONS: dict[str, tuple[int, int]] = {
     'up':    (-1, 0),
     'down':  (1, 0),
@@ -9,15 +7,7 @@ DIRECTIONS: dict[str, tuple[int, int]] = {
     'right': (0, 1),
 }
 
-OPPOSITE_DIR: dict[str, str] = {
-    'up': 'down',
-    'down': 'up',
-    'left': 'right',
-    'right': 'left',
-}
-
 BUFFER_TTL: int = 5
-
 
 class Ghost:
     def __init__(self, row: int, col: int, color: tuple[float, float, float, float]) -> None:
@@ -30,7 +20,6 @@ class Ghost:
     def reset(self) -> None:
         self.row, self.col = self.spawn
         self.direction = 'up'
-
 
 class PacmanCore:
     """Чистая модель логики Pac-Man без привязки к захардкоженной карте."""
@@ -115,7 +104,7 @@ class PacmanCore:
             self._buffer_age = 0
 
     def _can_move(self, r: int, c: int, direction: str | None) -> tuple[bool, tuple[int, int]]:
-        if not direction:
+        if not direction or direction not in DIRECTIONS:
             return False, (r, c)
         dr, dc = DIRECTIONS[direction]
         nr = (r + dr) % self.rows
@@ -124,8 +113,27 @@ class PacmanCore:
             return True, (nr, nc)
         return False, (r, c)
 
+    def probe_ghost_move(self, ghost_idx: int, direction: str) -> tuple[bool, tuple[int, int]]:
+        """Проверяет допустимость хода привидения ``ghost_idx`` в направлении ``direction``."""
+        if not (0 <= ghost_idx < len(self.ghosts)):
+            return False, (0, 0)
+        ghost = self.ghosts[ghost_idx]
+        return self._can_move(ghost.row, ghost.col, direction)
+
+    def step_ghost(self, ghost_idx: int, direction: str) -> str | None:
+        """Перемещает привидение ``ghost_idx`` по команде AI и проверяет столкновение с Пэкменом."""
+        if self.game_over or self.won or not (0 <= ghost_idx < len(self.ghosts)):
+            return None
+        ghost = self.ghosts[ghost_idx]
+        ok, pos = self._can_move(ghost.row, ghost.col, direction)
+        if not ok:
+            return None
+        ghost.direction = direction
+        ghost.row, ghost.col = pos
+        return self._check_ghost_collisions()
+
     def step(self) -> str:
-        """Один тик игры. Возвращает 'move' | 'eat' | 'power' | 'eat_ghost' | 'hit' | 'win' | 'over'."""
+        """Один тик движения Пэкмена. Возвращает 'move' | 'eat' | 'power' | 'eat_ghost' | 'hit' | 'win' | 'over'."""
         if self.game_over or self.won:
             return 'win' if self.won else 'over'
 
@@ -168,43 +176,7 @@ class PacmanCore:
         if self.fright_ticks > 0:
             self.fright_ticks -= 1
 
-        for ghost in self.ghosts:
-            self._move_ghost(ghost)
-
-        hit_event = self._check_ghost_collisions()
-        if hit_event:
-            return hit_event
-
         return event
-
-    def _move_ghost(self, ghost: Ghost) -> None:
-        possible: list[tuple[str, tuple[int, int]]] = []
-        for d_name in DIRECTIONS:
-            if d_name == OPPOSITE_DIR.get(ghost.direction):
-                continue
-            ok, pos = self._can_move(ghost.row, ghost.col, d_name)
-            if ok:
-                possible.append((d_name, pos))
-
-        if not possible:
-            rev = OPPOSITE_DIR.get(ghost.direction)
-            ok, pos = self._can_move(ghost.row, ghost.col, rev)
-            if ok and rev:
-                possible.append((rev, pos))
-
-        if not possible:
-            return
-
-        pr, pc = self.player
-        if self.fright_ticks > 0:
-            possible.sort(key=lambda item: abs(item[1][0] - pr) + abs(item[1][1] - pc), reverse=True)
-            chosen_dir, chosen_pos = possible[0] if random.random() < 0.75 else random.choice(possible)
-        else:
-            possible.sort(key=lambda item: abs(item[1][0] - pr) + abs(item[1][1] - pc))
-            chosen_dir, chosen_pos = possible[0] if random.random() < 0.8 else random.choice(possible)
-
-        ghost.direction = chosen_dir
-        ghost.row, ghost.col = chosen_pos
 
     def _check_ghost_collisions(self) -> str | None:
         for ghost in self.ghosts:

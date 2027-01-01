@@ -5,17 +5,17 @@ from typing import Any
 from kivy.core.window import Window
 from kivy.metrics import dp
 
+from app_games.pacman.viewmodel.pacman_vm import PacmanViewModel
+from input_kit.state import InputState
 from ui_kit import StyledBoxLayout, StyledIcon, StyledLabel
 from ui_kit.dialogs.styled_popup import StyledPopup
 from ui_kit.game.tilemap.tilemap_view import TileMapView
 from ui_kit.widgets.styled_dropdown import StyledDropdown
 from ui_kit.widgets.styled_timer import StyledSegmentDisplay
 from ui_kit.widgets.styled_tool_bar import StyledToolBar
-from app_games.pacman.viewmodel.pacman_vm import PacmanViewModel
-from input_kit.state import InputState
 
 class PacmanScreen(StyledBoxLayout):
-    """Экран Pac-Man: только вёрстка виджетов, ввод и подписка на свойства ViewModel."""
+    """Экран Pac-Man: только вёрстка виджетов, управление через `world.input` и подписка на ViewModel."""
 
     def __init__(self, vm: PacmanViewModel, **kwargs: Any) -> None:
         super().__init__(
@@ -28,15 +28,12 @@ class PacmanScreen(StyledBoxLayout):
             **kwargs,
         )
         self.vm = vm
-        self._touch_start: tuple[float, float] | None = None
         self._heart_icons: list[StyledIcon] = []
-        self._last_direction: str = None
 
         self._build_toolbar()
         self._build_hud()
         self._build_board_area()
         self._bind_viewmodel()
-       
 
     # ------------------------------------------------------------------ #
     #  Построение виджетов
@@ -100,7 +97,6 @@ class PacmanScreen(StyledBoxLayout):
 
         hud.add_widget(StyledBoxLayout(size_x='fill', size_y=1))
 
-        # Индикатор жизней (3 иконки сердечек)
         lives_box = StyledBoxLayout(
             orientation='horizontal',
             align_items='center',
@@ -137,18 +133,15 @@ class PacmanScreen(StyledBoxLayout):
             world=self.vm.world,
             cell_size=36.0,
             spacing=0.0,
-            # min_zoom=1.0,
-            # max_zoom=1.0,
-            # zoom_step=0.0,
             background_color=self.vm.background_color,
-            background_shader = shader,
+            background_shader=shader,
             selection_mode='none',
             box_select_button='none',
             pan_button='middle',
             camera_follow_selection=False,
             auto_fit=True,
             auto_tick=True,
-            input_handler=lambda _dt, state: self._process_input(state),
+            input_handler=self._process_input,
             viewer_team=None,
             size_x='fill',
             size_y='fill',
@@ -181,51 +174,21 @@ class PacmanScreen(StyledBoxLayout):
         elif tool_id == 'rules':
             self._show_rules_popup()
 
-    # ------------------------------------------------------------------ #
-    #  Управление через Engine.inputs: клавиатура (стрелки / WASD) и свайпы
-    # ------------------------------------------------------------------ #
+    def _process_input(self, dt: float, state: InputState) -> None:
+        ctrl = getattr(self.vm.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.swipe.threshold_px = float(dp(18))
+        ctrl.swipe.continuous = True
 
-    def _process_input(self, state: InputState) -> None:
         if any(isinstance(w, StyledPopup) for w in Window.children):
+            if ctrl.enabled:
+                ctrl.reset()
+                ctrl.enabled = False
             return
 
-        # 1. Клавиатура (работает на любой раскладке благодаря scancode в бэкенде)
-        if state.is_key_just_pressed('up') or state.is_key_just_pressed('w'):
-            self.vm.set_direction('up')
-        elif state.is_key_just_pressed('down') or state.is_key_just_pressed('s'):
-            self.vm.set_direction('down')
-        elif state.is_key_just_pressed('left') or state.is_key_just_pressed('a'):
-            self.vm.set_direction('left')
-        elif state.is_key_just_pressed('right') or state.is_key_just_pressed('d'):
-            self.vm.set_direction('right')
-
-        # 2. Свайпы по игровому полю (пробрасываются через BaseMapView)
-        for ptr in state.pointers.values():
-            if ptr.button != 0:
-                continue
-
-            if ptr.just_released:
-                self._touch_start = None
-                continue
-
-            if ptr.just_pressed or self._touch_start is None:
-                kivy_y = Window.height - ptr.y
-                if self.game_map.collide_point(ptr.x, kivy_y):
-                    self._touch_start = (ptr.x, ptr.y)
-                continue
-
-            dx = ptr.x - self._touch_start[0]
-            dy = ptr.y - self._touch_start[1]
-
-            if max(abs(dx), abs(dy)) >= dp(18):
-                if abs(dx) > abs(dy):
-                    self.vm.set_direction('right' if dx > 0 else 'left')
-                else:
-                    # В InputState ось Y направлена вниз, поэтому dy < 0 — это свайп вверх
-                    self.vm.set_direction('up' if dy < 0 else 'down')
-                self._touch_start = (ptr.x, ptr.y)
-            break
-
+        ctrl.enabled = True
+        ctrl.update(dt, self.vm.world, state, view=self.game_map)
 
     # ------------------------------------------------------------------ #
     #  Модальные окна

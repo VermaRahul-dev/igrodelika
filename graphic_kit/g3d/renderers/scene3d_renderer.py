@@ -124,21 +124,35 @@ class Scene3DRenderer:
         if self._world is None:
             return
         env = getattr(self._world, 'environment', None)
-        if env is not None:
-            if is_sky and env.sky_uniforms:
-                self._apply_uniforms(sh_handle, env.sky_uniforms)
+        if env is None:
+            return
+
+        if is_sky and env.sky_uniforms:
+            self._apply_uniforms(sh_handle, env.sky_uniforms)
+            return
+
+        self.g3d.set_shader_uniform(sh_handle, 'u_time', float(env.elapsed_time))
+        self.g3d.set_shader_uniform(sh_handle, 'u_wind_speed', (float(env.wind[0]), float(env.wind[2])))
+        self.g3d.set_shader_uniform(sh_handle, 'u_cloud_coverage', float(env.cloud_coverage))
+
+        cycle = getattr(env, 'sky_cycle', None)
+        if cycle is not None:
+            is_day = cycle.sun_dir[1] >= -0.05
+            active_dir = cycle.sun_dir if is_day else cycle.moon_dir
+            if is_day:
+                active_col = cycle.sun_color
             else:
-                self.g3d.set_shader_uniform(sh_handle, 'u_time', float(env.elapsed_time))
-                self.g3d.set_shader_uniform(sh_handle, 'u_wind_speed', (float(env.wind[0]), float(env.wind[2])))
-                self.g3d.set_shader_uniform(sh_handle, 'u_cloud_coverage', float(env.cloud_coverage))
-                if env.sky_cycle is not None:
-                    c = env.sky_cycle
-                    is_day = c.sun_dir[1] >= -0.05
-                    active_dir = c.sun_dir if is_day else c.moon_dir
-                    active_col = c.sun_color if is_day else tuple(v * 0.45 * abs(c.moon_phase) for v in c.moon_color[:3]) + (1.0,)
-                    self.g3d.set_shader_uniform(sh_handle, 'u_sun_dir', active_dir)
-                    self.g3d.set_shader_uniform(sh_handle, 'u_sun_color', active_col)
-                    self.g3d.set_shader_uniform(sh_handle, 'u_ambient', float(c.ambient))
+                m_strength = 0.45 * abs(float(getattr(cycle, 'moon_phase', 0.5)))
+                mc = cycle.moon_color
+                active_col = (
+                    mc[0] * m_strength,
+                    mc[1] * m_strength,
+                    mc[2] * m_strength,
+                    1.0,
+                )
+            self.g3d.set_shader_uniform(sh_handle, 'u_sun_dir', active_dir)
+            self.g3d.set_shader_uniform(sh_handle, 'u_sun_color', active_col)
+            self.g3d.set_shader_uniform(sh_handle, 'u_ambient', float(cycle.ambient))
 
     def rebuild(self) -> None:
         """Rebuild render nodes for static scene models and unified `World` entities."""
@@ -226,8 +240,9 @@ class Scene3DRenderer:
         if sky_model is not None and sky_shader is not None:
             _, sh_handle = self._get_or_create_custom_shader(sky_shader)
             if sh_handle is not None:
-                self._sync_sky_uniforms(sh_handle, is_sky=True)
                 self.g3d.begin_pass(sh_handle, clear_depth=False, upload_lights=False)
+                # ВАЖНО: после begin_pass, чтобы ctx.clear() не стёр uniforms
+                self._sync_sky_uniforms(sh_handle, is_sky=True)
                 sky_pos = (self.cam_pos[0], -3.0, self.cam_pos[2]) if env.sky_follow_camera else (0.0, -3.0, 0.0)
                 self._sky_node = self._emit_static_model(
                     sky_model, sky_pos, 1.0, 0.0, (0.0, 0.0, 0.0), shader_handle=sh_handle
@@ -251,8 +266,9 @@ class Scene3DRenderer:
                     grouped.setdefault(sh_key, (sh_handle, True, [], []))[2].append(ent)
 
             for sh_handle, need_lights, ents, statics in grouped.values():
-                self._sync_sky_uniforms(sh_handle, is_sky=False)
                 self.g3d.begin_pass(sh_handle, clear_depth=False, upload_lights=need_lights)
+                # ВАЖНО: после begin_pass, чтобы ctx.clear() не стёр u_sun_dir/u_sun_color/u_ambient
+                self._sync_sky_uniforms(sh_handle, is_sky=False)
 
                 for base_model, var_model, pos, eff_scale, ry, off in statics:
                     node = self._emit_static_model(

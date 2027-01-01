@@ -25,20 +25,21 @@ def _attach_grass_uniforms(
     """
     Populate default foliage shader parameters across all `ModelPart` instances of a grass model.
 
-    Sets `procedural_blades = 0.0` (since geometry blades are explicitly modeled in 3D),
-    clamped seasonal `dryness` (`0.0` fresh green to `1.0` dry straw), `dry_color`,
-    and `wind_strength` (`0.0` disables wind sway completely).
+    Sets `u_procedural_blades = 0.0` (since geometry blades are explicitly modeled in 3D),
+    clamped seasonal `u_dryness` (`0.0` fresh green to `1.0` dry straw), `u_dry_color`,
+    and `u_wind_strength` (`0.0` disables wind sway completely).
     """
     d_val = max(0.0, min(1.0, float(dryness)))
     d_col = tuple(float(c) for c in dry_color)
     w_str = max(0.0, float(wind_strength))
     for part in model.iter_parts():
         part.shader_uniforms.update(
-            u_procedural_blades=0.0,   # или 1.0, если хотим процедурные травинки
+            u_procedural_blades=0.0,
             u_dryness=d_val,
             u_dry_color=d_col,
             u_wind_strength=w_str,
         )
+    print('[grass] uniforms:', part.shader_uniforms)
 
 
 def _build_grass_tile_mesh(
@@ -140,6 +141,7 @@ def _build_grass_tile_mesh(
     verts[:n_blades, 3, 5] = nz
     verts[:n_blades, 3, 6] = 0.0
     verts[:n_blades, 3, 7] = 1.0
+
     # 2. Прикорневая подстилка (2 скрещенных низких листа у основания куста, закрывающих землю)
     pad_r = max_r * 0.92
     for p_idx, pad_ang in enumerate((0.35, 1.92)):

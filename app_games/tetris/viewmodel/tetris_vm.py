@@ -3,13 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from kivy.clock import Clock
-from kivy.core.audio import SoundLoader
 from kivy.event import EventDispatcher
 from kivy.properties import BooleanProperty, DictProperty, StringProperty
 
-from asset_kit.asset_cache import CacheScope
-from asset_kit.manager.asset_manager import AssetManager
-from game_kit.worlds.tile.tile_world_builder import TileWorldBuilder
 from app_games.tetris.model.tetris_world import (
     HardDropCommand,
     MoveTetrisCommand,
@@ -20,6 +16,9 @@ from app_games.tetris.model.tetris_world import (
     TetrisStateChangedEvent,
     TetrisWorld,
 )
+from asset_kit.asset_cache import CacheScope
+from asset_kit.manager.asset_manager import AssetManager
+from game_kit.world.builder.world_builder import WorldBuilder
 
 
 class TetrisViewModel(EventDispatcher):
@@ -43,24 +42,17 @@ class TetrisViewModel(EventDispatcher):
         self.assets = assets
         self.lang = assets.lang or 'en'
 
-        manifest = self.assets.load_world_bundle('tetris')
+        bundle = self.assets.load_bundle('tetris', scope=CacheScope.SHARED)
+        worlds_dict = bundle.get('worlds', {})
+        manifest = next(iter(worlds_dict.values()), bundle)
+
         self.world = TetrisWorld()
-        TileWorldBuilder.build(
+        WorldBuilder.build(
             self.world,
             manifest,
             default_tileset=f'tetris_{self.mode}',
         )
-
-        self._boom_pool: list[Any] = []
-        self._boom_idx: int = 0
-        base_boom = self.assets.load_sound('explosion')
-        if base_boom is not None and getattr(base_boom, 'source', None):
-            self._boom_pool = [
-                snd for _ in range(3)
-                if (snd := SoundLoader.load(base_boom.source)) is not None
-            ]
-        elif base_boom is not None:
-            self._boom_pool = [base_boom]
+        self._bind_world_input()
 
         self._tilesets: dict[str, dict[str, Any]] = {
             'light': self.assets.load_tileset('tetris_light', scope=CacheScope.SHARED),
@@ -71,6 +63,24 @@ class TetrisViewModel(EventDispatcher):
         self.world.on(TetrisGameOverEvent, self._on_game_over)
 
         self._sync_initial_state()
+
+    def _bind_world_input(self) -> None:
+        ctrl = getattr(self.world, 'input', None)
+        if ctrl is None:
+            return
+        ctrl.on_step = self._on_input_step
+        ctrl.on_action = lambda _w, _a: self.hard_drop()
+        ctrl.on_restart = lambda _w: self.restart_game()
+
+    def _on_input_step(self, _world: Any, _actor: Any, dr: int, dc: int) -> None:
+        if dc < 0:
+            self.move_left()
+        elif dc > 0:
+            self.move_right()
+        elif dr > 0:
+            self.soft_drop()
+        elif dr < 0:
+            self.rotate()
 
     def on_dialog(self, kind: str, payload: dict[str, Any]) -> None:
         pass
@@ -131,24 +141,9 @@ class TetrisViewModel(EventDispatcher):
         self.status_key = 'tetris.status.playing'
         self.status_args = {'level': core.level}
 
-    def _play_clear_sound(self) -> None:
-        if not self._boom_pool:
-            return
-        for snd in self._boom_pool:
-            if snd.state != 'play':
-                snd.play()
-                return
-        snd = self._boom_pool[self._boom_idx]
-        self._boom_idx = (self._boom_idx + 1) % len(self._boom_pool)
-        snd.stop()
-        snd.play()
-
     def _on_state_changed(self, ev: TetrisStateChangedEvent) -> None:
         self.score_text = f'{min(999999, ev.score):06d}'
         self.lines_text = f'{min(999999, ev.lines):06d}'
-
-        if ev.cleared_count > 0:
-            self._play_clear_sound()
 
         if ev.step_event == 'reset':
             self.display_blinking = False
@@ -159,7 +154,6 @@ class TetrisViewModel(EventDispatcher):
             self.status_args = {'level': ev.level}
 
     def _on_game_over(self, ev: TetrisGameOverEvent) -> None:
-        self._play_clear_sound()
         self.display_blinking = True
         self.face_icon = 'emoticon-dead-outline'
         self.status_key = 'tetris.status.over'

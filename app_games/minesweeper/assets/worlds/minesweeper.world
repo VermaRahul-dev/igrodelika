@@ -3,17 +3,25 @@ shared:
   tilesets: [ms_light, ms_dark]
   default_tileset: ms_light
   background_shader: radar_grid
+  
+  input:
+    type: grid
+    preset: board_cursor
+    target: false
+
   layers:
     board: { z_index: 0, default: 0 }
     icons: { z_index: 1, default: 0 }
-  object_type:
-    name: explosion
-    entity_type: effect
-    scale: 2.6
-    initial_state: boom
-    auto_remove: true
-    visuals: explosion
-    sounds: explosion
+  
+  object_types:
+    explosion:
+      entity_type: effect
+      footprint: [1, 1]
+      scale: 2.6
+      initial_state: boom
+      auto_remove: true
+      visuals: explosion
+      audio: { on_spawn: explosion }
 
 worlds:
   small:

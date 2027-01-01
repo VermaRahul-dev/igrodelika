@@ -57,8 +57,17 @@ class WaveSpawner:
 
     def _is_point_free(self, pt: tuple[float, ...], world: Any) -> bool:
         if self.is_grid:
-            r, c = int(round(pt[0])), int(round(pt[1]))
-            return not world.entities.is_cell_blocked(r, c)
+            pr, pc = float(pt[0]), float(pt[1])
+            r, c = int(round(pr)), int(round(pc))
+            if world.entities.is_cell_blocked(r, c):
+                return False
+            for e in world.entities:
+                if e.destroyed or e.grid is None or e.info.entity_type != 'unit':
+                    continue
+                if abs(float(e.grid.row) - pr) < 0.95 and abs(float(e.grid.col) - pc) < 0.95:
+                    return False
+            return True
+
         px, py = float(pt[0]), float(pt[1])
         pz = float(pt[2]) if len(pt) >= 3 else 0.0
         for e in world.entities:
@@ -66,7 +75,7 @@ class WaveSpawner:
                 continue
             ex, ey, ez = e.transform.position
             dist_sq = (ex - px) ** 2 + (ey - py) ** 2 + (ez - pz) ** 2
-            if 0.64 > dist_sq:
+            if dist_sq < 0.85:
                 return False
         return True
 

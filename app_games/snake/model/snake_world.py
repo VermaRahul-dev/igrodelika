@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
-from game_kit.world.protocols import WorldEvent
-from game_kit.world import WorldCommand
-from game_kit.worlds.tile.tile_object import TileGameObject
-from game_kit.worlds.tile.tile_world import TileWorld
 from app_games.snake.model.snake_core import SnakeCore
+from game_kit.go.game_object import GameObject
+from game_kit.world.protocols import WorldCommand, WorldEvent
+from game_kit.world.world import World
+from game_kit.world.builder.world_builder import WorldBuilder
 
 TILE_BOARD_EVEN = 0
 TILE_BOARD_ODD = 1
@@ -45,16 +46,23 @@ class SnakeGameOverEvent(WorldEvent):
     score: int = 0
 
 
-class SnakeWorld(TileWorld):
-    """Headless Snake simulation world built on top of ``TileWorld``."""
+class SnakeWorld(World):
+    """Headless Snake simulation world built on top of ``World``."""
 
     STEP_INTERVAL: float = 0.18
 
     def __init__(self) -> None:
-        super().__init__(team_count=1, selection_enabled=False)
+        super().__init__(mode='tile', team_count=1, selection_enabled=False)
         self.core = SnakeCore(rows=14, cols=14)
         self._step_accum: float = 0.0
-        self.head_obj: TileGameObject | None = None
+        self.head_obj: GameObject | None = None
+
+    @property
+    def map(self) -> Any:
+        tmap = self.active_map
+        if tmap is None:
+            raise RuntimeError('Active TileMap is not built yet.')
+        return tmap
 
     @property
     def _head_tint(self) -> tuple[float, float, float, float]:
@@ -72,11 +80,12 @@ class SnakeWorld(TileWorld):
 
     def refresh_theme(self) -> None:
         """Update snake head tint after active tileset changes."""
-        if self.head_obj is not None:
-            self.head_obj.tint_color = self._head_tint
+        if self.head_obj is not None and self.head_obj.visual2d is not None:
+            self.head_obj.visual2d.tint_color = self._head_tint
 
-    def spawn_default(self) -> None:
+    def on_spawned(self) -> None:
         """Initialize checkerboard tiles, snake head entity, and food state."""
+        self.head_obj = None
         if not self.maps:
             return
 
@@ -91,7 +100,7 @@ class SnakeWorld(TileWorld):
         hr, hc = self.core.snake[0]
         self.head_obj = self.spawn_entity(
             'snake_head',
-            entity_id='snake_head',
+            id='snake_head',
             row=float(hr),
             col=float(hc),
             tint_color=self._head_tint,
@@ -124,14 +133,14 @@ class SnakeWorld(TileWorld):
         if isinstance(command, SetSnakeDirectionCommand):
             self.core.set_direction(command.direction)
         elif isinstance(command, RestartSnakeCommand):
-            self.clear(maps=False, clear_layers=('icons',))
-            self.spawn_default()
+            WorldBuilder.reset_layers_and_entities(
+                self,
+                self.metadata,
+                clear_layers=('icons',),
+            )
 
-
-    def update_world(self, dt: float):
-        """Advance entity effects and step grid-based snake movement on fixed intervals."""
-        super().update_world(dt)
-
+    def update_world(self, dt: float) -> None:
+        """Step grid-based snake movement on fixed intervals."""
         if not self.maps or self.core.game_over or self.core.won:
             return
 
@@ -166,7 +175,7 @@ class SnakeWorld(TileWorld):
                 )
             )
 
-    def _sync_board(self):
+    def _sync_board(self) -> None:
         """Project food, snake body segments, and head orientation onto the map."""
         self.map.clear_layer('icons')
 
@@ -179,14 +188,14 @@ class SnakeWorld(TileWorld):
             if body:
                 self.map.set_cells('icons', body, ICON_BODY)
 
-            if self.head_obj is not None:
-                self.head_obj.teleport(hr, hc)
+            if self.head_obj is not None and self.head_obj.grid is not None:
+                self.head_obj.grid.teleport(float(hr), float(hc))
                 d = self.core.direction
-                if d == 'left':
-                    self.head_obj.flip_x, self.head_obj.angle = True, 0.0
-                elif d == 'right':
-                    self.head_obj.flip_x, self.head_obj.angle = False, 0.0
+                if self.head_obj.visual2d is not None:
+                    self.head_obj.visual2d.flip_x = (d == 'left')
+                if d in ('left', 'right'):
+                    self.head_obj.transform.rz = 0.0
                 elif d == 'up':
-                    self.head_obj.flip_x, self.head_obj.angle = False, 90.0
+                    self.head_obj.transform.rz = 90.0
                 elif d == 'down':
-                    self.head_obj.flip_x, self.head_obj.angle = False, -90.0
+                    self.head_obj.transform.rz = -90.0

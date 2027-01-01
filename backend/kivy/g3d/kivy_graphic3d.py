@@ -13,11 +13,16 @@ from kivy.graphics import (
     Translate,
 )
 from kivy.graphics.opengl import (
+    GL_BLEND,
     GL_CULL_FACE,
     GL_CURRENT_PROGRAM,
     GL_DEPTH_BUFFER_BIT,
     GL_DEPTH_TEST,
+    GL_ONE_MINUS_SRC_ALPHA,
+    GL_SRC_ALPHA,
+    glBlendFunc,
     glClear,
+    glDepthMask,
     glDisable,
     glEnable,
     glGetIntegerv,
@@ -56,6 +61,10 @@ class KivyGraphic3D(Graphic3D):
       4. **Dual Batching / Instancing:** Uses hardware GPU instancing (`KivyInstancedBatch`)
          when supported by the driver (`Engine.gl.supports_instancing`), and seamlessly
          falls back to CPU-baked static batching on older hardware.
+      5. **Transparency Pass:** `begin_transparent_pass` / `end_transparent_pass`
+         disable depth writes (`glDepthMask(False)`), enable alpha blending and
+         disable back-face culling for sorted semi-transparent geometry (glass doors,
+         windows, foliage cards) drawn after opaque passes.
     """
 
     def __init__(self) -> None:
@@ -210,6 +219,23 @@ class KivyGraphic3D(Graphic3D):
         self._active_target.add(trans)
         self._camera_sync_refs.append((rot_p, rot_y, trans))
 
+    def begin_transparent_pass(
+        self,
+        shader: Any = None,
+        *,
+        clear_depth: bool = False,
+    ) -> None:
+        """Begin a sorted semi-transparent pass (depth write off, blending on, culling off)."""
+        self.begin_pass(shader, clear_depth=clear_depth, upload_lights=False)
+        if self._active_target is not None:
+            self._active_target.add(Callback(self._begin_transparent))
+
+    def end_transparent_pass(self) -> None:
+        """Finalize the semi-transparent pass and restore default OpenGL state."""
+        if self._active_target is not None:
+            self._active_target.add(Callback(self._end_transparent))
+        self.end_pass()
+
     def end_pass(self) -> None:
         """Finalize the current 3D pass, restore matrix stack, and disable 3D depth test."""
         if self._active_target is None:
@@ -220,7 +246,6 @@ class KivyGraphic3D(Graphic3D):
             self._root_ctx.add(self._active_target)
         self._active_target = None
         self._active_is_sub_ctx = False
-
 
     def request_update(self) -> None:
         """Trigger a Kivy canvas redraw across all active 3D contexts."""
@@ -358,7 +383,6 @@ class KivyGraphic3D(Graphic3D):
 
         return batch
 
-
     def update_mesh_vertices(self, mesh_handle: KivyMesh, vertices: Any) -> None:
         """Upload updated vertex buffer data for a CPU-animated dynamic mesh."""
         if vertices is not None:
@@ -383,7 +407,20 @@ class KivyGraphic3D(Graphic3D):
         glEnable(GL_DEPTH_TEST)
 
     @staticmethod
+    def _begin_transparent(*_args: Any) -> None:
+        glEnable(GL_DEPTH_TEST)
+        glDepthMask(False)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDisable(GL_CULL_FACE)
+
+    @staticmethod
+    def _end_transparent(*_args: Any) -> None:
+        glDepthMask(True)
+        glDisable(GL_BLEND)
+        glEnable(GL_CULL_FACE)
+
+    @staticmethod
     def _end_3d(*_args: Any) -> None:
         glDisable(GL_CULL_FACE)
         glDisable(GL_DEPTH_TEST)
-

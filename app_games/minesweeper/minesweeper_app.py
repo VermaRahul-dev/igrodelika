@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Инициализируем AssetManager до импорта Kivy, чтобы настроить аудио-бэкенд (SDL2)
 from asset_kit import get_assets
+from asset_kit.asset_cache import CacheScope
 
 mgr = get_assets()
 
@@ -25,8 +26,10 @@ class MinesweeperApp(App):
         """Единая точка предзагрузки ресурсов (ViewModel далее забирает их из кэша)."""
         mgr.load_lang('ui')
         mgr.load_bundle('explosion')
-        mgr.load_sound('explosion')
-        mgr.load_world_bundle('minesweeper')
+        mgr.load_sound_pool('explosion', channels=4, scope=CacheScope.SHARED)
+        mgr.load_tileset('ms_light', scope=CacheScope.SHARED)
+        mgr.load_tileset('ms_dark', scope=CacheScope.SHARED)
+        mgr.load_bundle('minesweeper')
 
     def on_stop(self) -> None:
         if hasattr(self, 'vm') and self.vm is not None:

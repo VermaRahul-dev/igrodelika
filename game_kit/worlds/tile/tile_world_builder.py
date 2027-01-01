@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from game_kit.world.world_builder import WorldBuilder
+from game_kit.world.builder.world_builder import WorldBuilder
 from game_kit.worlds.tile.builder import TileObjectBuilder
 
 if TYPE_CHECKING:

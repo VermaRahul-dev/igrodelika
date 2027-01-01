@@ -192,8 +192,7 @@ class WorldEnvironment:
 
     def apply_forces(self, entities: Any, dt: float) -> None:
         gx, gy, gz = self.gravity
-        wx, wy, wz = self.wind
-        if gx == 0.0 and gy == 0.0 and gz == 0.0 and wx == 0.0 and wy == 0.0 and wz == 0.0:
+        if gx == 0.0 and gy == 0.0 and gz == 0.0:
             return
 
         use_2d_gravity = self.mode == 'platformer'
@@ -211,16 +210,10 @@ class WorldEnvironment:
             if ent.physics.is_3d:
                 if use_3d_gravity and gy != 0.0:
                     rb.add_force(gx * rb.mass * g_scale, gy * rb.mass * g_scale, gz * rb.mass * g_scale)
-                if wx != 0.0 or wy != 0.0 or wz != 0.0:
-                    rb.add_force(wx, wy, wz)
             else:
                 if use_2d_gravity:
                     rb.speed_x += gx * g_scale * dt
                     rb.speed_y += gy * g_scale * dt
-                if wx != 0.0 or wy != 0.0:
-                    inv_m = (1.0 / rb.mass) if rb.mass > 0.0 else 0.0
-                    rb.speed_x += wx * inv_m * dt
-                    rb.speed_y += wy * inv_m * dt
 
 __all__ = [
     'PointLight2D',

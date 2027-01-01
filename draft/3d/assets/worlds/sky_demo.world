@@ -22,24 +22,96 @@ world:
     target: player
     mode: first_person
 
+  input:
+    type: player3d
+    preset: character
+    target: player
+    attach_camera: true
+    camera_mode: first_person
+    watch_targets: [ player, free ]
+    bindings:
+      zoom_in: []
+      zoom_out: []
+      slot_1: []
+      slot_2: []
+      slot_3: []
+      slot_4: []
+      slot_5: []
+      slot_6: []
+      slot_7: []
+      slot_8: []
+      slot_9: []
+      slot_0: []
+
   geometry: [
-    # Равнина с мшисто-зелёной текстурой
+    # ==================================================================
+    #  ЗЕМЛЯ И ГОРА
+    # ==================================================================
+    # Равнина с мшисто-зелёной текстурой (подложка под всю траву)
     { type: ground_disk, radius: 110.0, texture: meadow_ground, color: [ 1.0, 1.0, 1.0, 1.0 ], uv_scale: 0.45, solid: false },
 
     # Гора с тёмной почвенно-каменистой текстурой и меш-коллайдером
     { type: mountain, collider: mesh, position: [ 0.0, 0.0, -45.0 ], width: 65.0, height: 18.0, depth: 30.0, texture: dirt, color: [ 1.0, 1.0, 1.0, 1.0 ], uv_scale: 0.45 },
 
+    # Деревья по бокам от старта
     { type: atlas_tree, texture: trees:0, bark_texture: bark, position: [ -9.0, 0.0, -6.0 ], height: 5.5, crown_radius: 2.0, solid: false },
     { type: atlas_tree, texture: trees:5, bark_texture: bark, position: [ 10.0, 0.0, -8.0 ], height: 6.0, crown_radius: 2.2, solid: false },
 
-    # --- СЕКТОРНЫЙ ЛУГ ---
-    { type: grass_patch, position: [ 0.0, 0.0, 2.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.34, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 11, color: [ 0.25, 0.58, 0.23, 1.0 ], dryness: 0.06, solid: false },
-    { type: grass_patch, position: [ -16.0, 0.0, -8.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.35, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 12, color: [ 0.25, 0.57, 0.23, 1.0 ], dryness: 0.10, solid: false },
-    { type: grass_patch, position: [ 16.0, 0.0, -8.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.35, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 13, color: [ 0.25, 0.57, 0.23, 1.0 ], dryness: 0.10, solid: false },
-    { type: grass_patch, position: [ 0.0, 0.0, -22.0 ], radius: 13.0, density: 160, blade_width: 0.015, height: 0.36, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 14, color: [ 0.24, 0.55, 0.22, 1.0 ], dryness: 0.14, solid: false },
+    # ==================================================================
+    #  ЖИВОЙ ЛУГ
+    #  Это обычная зелёная трава:
+    #  - color      : ярко-зелёный (0.24..0.25, 0.55..0.58, 0.22..0.23)
+    #  - dryness    : 0.26..0.40 (умеренная пожухлость)
+    #  - dry_color  : соломенно-охристый (0.64..0.68, 0.52..0.56, 0.22..0.26)
+    #  - wind_strength: 0.15..0.17 (трава колышется)
+    # ==================================================================
+    # Живой луг — центр, прямо перед игроком
+    { type: grass_patch, position: [ 0.0, 0.0, 2.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.34, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 11, color: [ 0.25, 0.58, 0.23, 1.0 ], dryness: 0.26, dry_color: [ 0.68, 0.56, 0.26, 1.0 ], wind_strength: 0.15, solid: false },
 
-    # 5. Густой травяной покров на самом холме
-    { type: grass_patch, conform: surface, max_slope: 80, position: [ 0.0, 0.0, -45.0 ], radius: 34.0, density: 150, blade_width: 0.024, height: 0.45, lods: false, seed: 22, color: [ 0.24, 0.56, 0.22, 1.0 ], dryness: 0.14, solid: false }
+    # Живой луг — слева
+    { type: grass_patch, position: [ -16.0, 0.0, -8.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.35, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 12, color: [ 0.25, 0.57, 0.23, 1.0 ], dryness: 0.34, dry_color: [ 0.66, 0.54, 0.24, 1.0 ], wind_strength: 0.15, solid: false },
+
+    # Живой луг — справа
+    { type: grass_patch, position: [ 16.0, 0.0, -8.0 ], radius: 12.0, density: 160, blade_width: 0.015, height: 0.35, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 13, color: [ 0.25, 0.57, 0.23, 1.0 ], dryness: 0.32, dry_color: [ 0.66, 0.54, 0.24, 1.0 ], wind_strength: 0.15, solid: false },
+
+    # Живой луг — дальний, ближе к холму
+    { type: grass_patch, position: [ 0.0, 0.0, -22.0 ], radius: 13.0, density: 160, blade_width: 0.015, height: 0.36, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 14, color: [ 0.24, 0.55, 0.22, 1.0 ], dryness: 0.40, dry_color: [ 0.64, 0.52, 0.22, 1.0 ], wind_strength: 0.16, solid: false },
+
+    # ==================================================================
+    #  ГИБЛАЯ ЗОНА (бурая/сухая трава)
+    #  Это выжженная, но ещё бурая трава:
+    #  - color      : тёмно-серо-бурый (0.12, 0.12, 0.10)
+    #  - dryness    : 0.95..1.00 (почти полностью сухая)
+    #  - dry_color  : тёмный угольный (0.09, 0.08, 0.07)
+    #  - wind_strength: 0.02..0.04 (почти не колышется)
+    #  Расположена справа-сзади от старта (x>0, z>0)
+    # ==================================================================
+    # Гиблая зона — основное пятно
+    { type: grass_patch, position: [ 18.0, 0.0, 6.0 ], radius: 10.0, density: 150, blade_width: 0.018, height: 0.26, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 31, color: [ 0.12, 0.12, 0.10, 1.0 ], dryness: 0.95, dry_color: [ 0.09, 0.08, 0.07, 1.0 ], wind_strength: 0.04, solid: false },
+
+    # Гиблая зона — край пятна (чуть темнее)
+    { type: grass_patch, position: [ 22.0, 0.0, 10.0 ], radius: 8.0, density: 140, blade_width: 0.020, height: 0.22, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 32, color: [ 0.08, 0.08, 0.07, 1.0 ], dryness: 1.00, dry_color: [ 0.05, 0.045, 0.04, 1.0 ], wind_strength: 0.02, solid: false },
+
+    # ==================================================================
+    #  РЕГИОН ЧЁРНОЙ ВЫЖЖЕННОЙ ТРАВЫ
+    #  Это полностью мёртвая, почти чёрная трава:
+    #  - color      : почти чёрный (0.03, 0.03, 0.028)
+    #  - dryness    : 1.00 (полностью сухая)
+    #  - dry_color  : угольно-чёрный (0.015, 0.014, 0.012)
+    #  - wind_strength: 0.01 (стоит неподвижно)
+    #  Расположена слева-сзади от старта (x<0, z>0), отдельно от бурой зоны
+    # ==================================================================
+    # Чёрная зона — основное пятно
+    { type: grass_patch, position: [ -18.0, 0.0, 6.0 ], radius: 10.0, density: 150, blade_width: 0.018, height: 0.24, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 41, color: [ 0.03, 0.03, 0.028, 1.0 ], dryness: 1.00, dry_color: [ 0.015, 0.014, 0.012, 1.0 ], wind_strength: 0.01, solid: false },
+
+    # Чёрная зона — край пятна
+    { type: grass_patch, position: [ -22.0, 0.0, 10.0 ], radius: 8.0, density: 140, blade_width: 0.020, height: 0.20, lods: true, lod_distances: [ 20.0, 40.0 ], max_draw_distance: 85.0, seed: 42, color: [ 0.02, 0.02, 0.018, 1.0 ], dryness: 1.00, dry_color: [ 0.01, 0.009, 0.008, 1.0 ], wind_strength: 0.005, solid: false },
+
+    # ==================================================================
+    #  ТРАВА НА ХОЛМЕ (живая, умеренная пожухлость)
+    #  conform: surface — трава ложится на рельеф холма
+    # ==================================================================
+    { type: grass_patch, conform: surface, max_slope: 80, position: [ 0.0, 0.0, -45.0 ], radius: 34.0, density: 150, blade_width: 0.024, height: 0.45, lods: false, seed: 22, color: [ 0.24, 0.56, 0.22, 1.0 ], dryness: 0.30, dry_color: [ 0.66, 0.54, 0.24, 1.0 ], wind_strength: 0.17, solid: false }
   ]
 
   object_types:

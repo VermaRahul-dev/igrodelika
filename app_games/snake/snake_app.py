@@ -8,16 +8,16 @@ mgr = get_assets()
 
 from kivy.app import App
 
-from ui_kit import Theme, UI
 from app_games.snake.view.snake_screen import SnakeScreen
 from app_games.snake.viewmodel.snake_vm import SnakeViewModel
+from ui_kit import Theme, UI
 
 
 class SnakeApp(App):
 
     def build(self) -> SnakeScreen:
         self._preload_assets()
-        self.title = mgr.tr("app.title") 
+        self.title = mgr.tr("app.title")
         self.vm = SnakeViewModel(assets=mgr)
         UI.apply_theme(Theme(seed=self.vm.seed, mode=self.vm.mode))
         return SnakeScreen(vm=self.vm)
@@ -26,9 +26,10 @@ class SnakeApp(App):
         """Единая точка предзагрузки ресурсов (ViewModel далее забирает их из кэша)."""
         mgr.load_lang('ui')
         mgr.load_bundle('explosion')
-        mgr.load_sound('explosion')
+        mgr.load_sound_pool('explosion', channels=4, scope=CacheScope.SHARED)
         mgr.load_tileset('snake_light', scope=CacheScope.SHARED)
         mgr.load_tileset('snake_dark', scope=CacheScope.SHARED)
+        mgr.load_bundle('snake')
 
 
 if __name__ == '__main__':

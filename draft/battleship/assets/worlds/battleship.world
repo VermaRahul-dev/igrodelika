@@ -1,0 +1,30 @@
+world:
+  rows: 10
+  cols: 10
+  fog_enabled: false
+  hazards_enabled: false
+  tilesets: [battleship_light, battleship_dark]
+  default_tileset: battleship_dark
+
+  input:
+    type: grid
+    preset: board_cursor
+    target: false
+    
+  object_types:
+    bot_captain:
+      entity_type: trigger
+      ai: battleship_bot
+
+    explosion:
+      entity_type: effect
+      footprint: [1, 1]
+      scale: 1.6
+      initial_state: boom
+      auto_remove: true
+      visuals: explosion
+      audio: { on_spawn: explosion }
+
+  layers:
+    board: { z_index: 0, default: 0 }
+    icons: { z_index: 1, default: 0 }

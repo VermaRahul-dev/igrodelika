@@ -26,14 +26,15 @@ class Ship:
 
 
 class BoardState:
-    def __init__(self, size: int = 10) -> None:
+    def __init__(self, size: int = 10, *, auto_place: bool = True) -> None:
         self.size = size
         self.ships: list[Ship] = []
         self.cell_to_ship: dict[tuple[int, int], Ship] = {}
         self.shots: set[tuple[int, int]] = set()
         self.hits: set[tuple[int, int]] = set()
         self.misses: set[tuple[int, int]] = set()
-        self.place_random_fleet()
+        if auto_place:
+            self.place_random_fleet()
 
     def clear_all(self) -> None:
         self.ships.clear()
@@ -126,12 +127,12 @@ class BoardState:
 
 
 class BattleshipCore:
-    """Модель игры Морской бой с фазой расстановки ('setup') и боем ('battle')."""
+    """Чистая модель правил Морского боя ('setup' | 'battle' | 'over') без AI-логики."""
 
     def __init__(self, size: int = 10) -> None:
         self.size = size
-        self.player_board = BoardState(size)
-        self.enemy_board = BoardState(size)
+        self.player_board = BoardState(size, auto_place=True)
+        self.enemy_board = BoardState(size, auto_place=False)
 
         self.phase: str = 'setup'  # 'setup' | 'battle' | 'over'
         self.player_won: bool = False
@@ -141,22 +142,32 @@ class BattleshipCore:
         self.holding_horizontal: bool = True
         self.hover_cell: tuple[int, int] | None = None
 
-        self._bot_targets: list[tuple[int, int]] = []
-
     @property
     def is_fleet_ready(self) -> bool:
-        return self.holding_length is None and len(self.player_board.ships) == len(FLEET_SIZES)
+        return (
+            self.holding_length is None
+            and len(self.player_board.ships) == len(FLEET_SIZES)
+            and len(self.enemy_board.ships) == len(FLEET_SIZES)
+        )
 
     def reset(self) -> None:
         self.player_board.place_random_fleet()
-        self.enemy_board.place_random_fleet()
+        self.enemy_board.clear_all()
         self.phase = 'setup'
         self.player_won = False
         self.player_turn = True
         self.holding_length = None
         self.holding_horizontal = True
         self.hover_cell = None
-        self._bot_targets.clear()
+
+    def apply_enemy_fleet(self, placements: list[tuple[int, int, int, bool]] | tuple[tuple[int, int, int, bool], ...]) -> bool:
+        """Применяет расстановку кораблей, рассчитанную AI-скриптом противника."""
+        self.enemy_board.clear_all()
+        for r0, c0, length, horizontal in placements:
+            if not self.enemy_board.add_ship(int(r0), int(c0), int(length), bool(horizontal)):
+                self.enemy_board.clear_all()
+                return False
+        return len(self.enemy_board.ships) == len(FLEET_SIZES)
 
     def reshuffle_player(self) -> bool:
         if self.phase != 'setup':
@@ -200,7 +211,7 @@ class BattleshipCore:
         return True
 
     def player_shoot(self, r: int, c: int) -> str:
-        """Выстрел игрока по полю врага. Если бой ещё не начат, но флот готов — стартует бой автоматически."""
+        """Выстрел игрока по полю врага."""
         if self.phase == 'setup' and self.is_fleet_ready:
             self.start_battle()
 
@@ -220,39 +231,20 @@ class BattleshipCore:
             self.player_turn = False
         return res
 
-    def bot_shoot(self) -> tuple[int, int, str]:
-        """Ход бота с добиванием по кресту."""
+    def receive_bot_shot(self, r: int, c: int) -> str:
+        """Применяет выстрел, выбранный AI-скриптом противника. Возвращает 'invalid' | 'miss' | 'hit' | 'sunk' | 'lose'."""
         if self.phase != 'battle' or self.player_turn:
-            return 0, 0, 'invalid'
-
-        self._bot_targets = [p for p in self._bot_targets if p not in self.player_board.shots]
-
-        if self._bot_targets:
-            r, c = self._bot_targets.pop(0)
-        else:
-            free = [
-                (r, c)
-                for r in range(self.size)
-                for c in range(self.size)
-                if (r, c) not in self.player_board.shots
-            ]
-            r, c = random.choice(free)
+            return 'invalid'
 
         res = self.player_board.receive_shot(r, c)
-        if res == 'hit':
-            neighbors = [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
-            random.shuffle(neighbors)
-            for nr, nc in neighbors:
-                if 0 <= nr < self.size and 0 <= nc < self.size and (nr, nc) not in self.player_board.shots:
-                    self._bot_targets.insert(0, (nr, nc))
-        elif res == 'sunk':
-            self._bot_targets.clear()
+        if res == 'invalid':
+            return 'invalid'
 
         if self.player_board.alive_ships_count == 0:
             self.phase = 'over'
             self.player_won = False
-            return r, c, 'lose'
+            return 'lose'
 
         if res == 'miss':
             self.player_turn = True
-        return r, c, res
+        return res

@@ -7,9 +7,9 @@ mgr = get_assets()
 
 from kivy.app import App
 
-from ui_kit import Theme, UI
 from app_games.tetris.view.tetris_screen import TetrisScreen
 from app_games.tetris.viewmodel.tetris_vm import TetrisViewModel
+from ui_kit import Theme, UI
 
 
 class TetrisApp(App):
@@ -24,9 +24,10 @@ class TetrisApp(App):
     def _preload_assets(self) -> None:
         mgr.load_lang('ui')
         mgr.load_bundle('explosion')
-        mgr.load_sound('explosion')
+        mgr.load_sound_pool('explosion', channels=4, scope=CacheScope.SHARED)
         mgr.load_tileset('tetris_light', scope=CacheScope.SHARED)
         mgr.load_tileset('tetris_dark', scope=CacheScope.SHARED)
+        mgr.load_bundle('tetris', scope=CacheScope.SHARED)
 
 
 if __name__ == '__main__':

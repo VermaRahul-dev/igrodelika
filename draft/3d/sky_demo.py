@@ -15,14 +15,8 @@ class SkyDemoApp(App):
         get_kivy_engine()
         self.view = Scene3dView(
             manifest='sky_demo',
-            follow_entity_id='player',
-            camera_mode='first_person',
-            control_preset='character',
             input_handler=self._on_extra_input,
         )
-        if self.view.world is not None:
-            player = self.view.world.entities.get('player')
-            self.view.controller.watch_targets = [player, None]
 
         print(
             '\n[SkyDemo Controls]\n'
@@ -82,7 +76,7 @@ class SkyDemoApp(App):
         if state.is_key_just_pressed('-'):
             env.wind = (wx * 0.6, wy, wz * 0.6)
         elif state.is_key_just_pressed('='):
-            if 1e-4 > abs(wx) and 1e-4 > abs(wz):
+            if abs(wx) < 1e-4 and abs(wz) < 1e-4:
                 env.wind = (0.015, wy, 0.008)
             else:
                 env.wind = (wx * 1.5, wy, wz * 1.5)
